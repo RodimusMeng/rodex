@@ -67,7 +67,7 @@ const REPORT = {
     {
       "id": "4330d8d3",
       "title": "Place a pencil sharpener in a box with the left hand",
-      "desc": "Remove the lid with both hands, place the sharpener inside with the left hand, then replace the lid. First 7 s omitted from the video; metrics use the full sequence.",
+      "desc": "Remove the lid with both hands, place the sharpener inside with the left hand, then replace the lid.",
       "cat": "Storage",
       "metrics": [
         95.35408997279245,
