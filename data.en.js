@@ -49,16 +49,32 @@ const REPORT = {
       ]
     },
     {
-      "id": "9a05b3d7",
-      "title": "Touch lamp control and store tape",
-      "desc": "Touch the lamp control, remove the box lid, place tape inside, and close it.",
+      "id": "988f4765",
+      "title": "Place a pencil sharpener in a box with the right hand",
+      "desc": "Remove the lid with both hands, place the sharpener inside with the right hand, then replace the lid.",
       "cat": "Storage",
       "metrics": [
-        86.01629034780434,
-        94.01441265377352,
-        0.2701092053630175
+        97.3650418330394,
+        98.83763671509854,
+        0.13737188806446143
       ],
-      "duration": 64.98333333333333,
+      "duration": 30.7,
+      "size": [
+        1280,
+        360
+      ]
+    },
+    {
+      "id": "4330d8d3",
+      "title": "Place a pencil sharpener in a box with the left hand",
+      "desc": "Remove the lid with both hands, place the sharpener inside with the left hand, then replace the lid. First 7 s omitted from the video; metrics use the full sequence.",
+      "cat": "Storage",
+      "metrics": [
+        95.35408997279245,
+        99.71696054274325,
+        0.056845233260847575
+      ],
+      "duration": 66.13333333333334,
       "size": [
         1280,
         360
@@ -145,38 +161,6 @@ const REPORT = {
       ]
     },
     {
-      "id": "c82ad3f7",
-      "title": "Remove lamp cap and approach with lighter",
-      "desc": "Expose the wick, bring the lighter tip close, and then replace the lighter.",
-      "cat": "Laboratory",
-      "metrics": [
-        76.97985811858487,
-        87.04282244575907,
-        1.2149821205740852
-      ],
-      "duration": 28.691666666666666,
-      "size": [
-        1280,
-        360
-      ]
-    },
-    {
-      "id": "3d806926",
-      "title": "Place a mouse in a drawer",
-      "desc": "Open the orange drawer, place the blue mouse inside, close the drawer and release.",
-      "cat": "Storage",
-      "metrics": [
-        69.5594635295169,
-        85.31856164586192,
-        0.7071039522037172
-      ],
-      "duration": 26.433333333333334,
-      "size": [
-        1280,
-        360
-      ]
-    },
-    {
       "id": "7a35f28a",
       "title": "Hold the microwave and close the door",
       "desc": "Stabilize the housing with the left hand and close the door along its hinge with the right.",
@@ -225,22 +209,6 @@ const REPORT = {
       ]
     },
     {
-      "id": "897d8d92",
-      "title": "Fit and reseat a lamp cap",
-      "desc": "Place the cap over the lamp, lift it once and then reseat it.",
-      "cat": "Laboratory",
-      "metrics": [
-        50.0283868281531,
-        62.028925479636236,
-        3.6534678541398953
-      ],
-      "duration": 15.74999999999671,
-      "size": [
-        1280,
-        360
-      ]
-    },
-    {
       "id": "ab46c9bc",
       "title": "Place a lid on the teapot",
       "desc": "Move the independent lid from its support to the open teapot.",
@@ -251,22 +219,6 @@ const REPORT = {
         0.2505105038963357
       ],
       "duration": 13.274999999998082,
-      "size": [
-        1280,
-        360
-      ]
-    },
-    {
-      "id": "fdb1f133",
-      "title": "Store tape in a drawer",
-      "desc": "Open the drawer, place tape inside, then close the loaded drawer.",
-      "cat": "Storage",
-      "metrics": [
-        61.988124016063416,
-        72.3323386211652,
-        2.867839139905479
-      ],
-      "duration": 31.083333333333332,
       "size": [
         1280,
         360

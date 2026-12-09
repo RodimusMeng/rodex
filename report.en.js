@@ -15,9 +15,9 @@ const smallScreen = matchMedia('(max-width: 700px) and (orientation: portrait)')
 const cover = one('#cover');
 const videos = all('.shot video', cover);
 const covers = [
-  {title:'Pitcher', caption:'Pitcher · Sharpa Hand', focus:[[0,.65,.75,.74,.62],[1.8,.65,.67,.70,.57],[3,.60,.69,.55,.50],[4.98,.57,.63,.43,.42]]},
-  {title:'Mug', caption:'Mug · Wuji Hand 2.1', focus:[[0,.68,.67,.79,.48],[1.8,.56,.66,.78,.36],[2.8,.56,.70,.43,.61],[4.98,.52,.68,.39,.69]]},
-  {title:'Cylinder', caption:'Cylinder · HOT3D 003521', focus:[[0,.56,.61,.53,.60],[3.25,.52,.62,.56,.60],[4.98,.48,.65,.63,.75]]}
+  {title:'Pitcher', caption:'Pitcher · Sharpa Hand · RGB-only input', focus:[[0,.65,.75,.74,.62],[1.8,.65,.67,.70,.57],[3,.60,.69,.55,.50],[4.98,.57,.63,.43,.42]]},
+  {title:'Mug', caption:'Mug · Wuji Hand 2.1 · RGB-only input', focus:[[0,.68,.67,.79,.48],[1.8,.56,.66,.78,.36],[2.8,.56,.70,.43,.61],[4.98,.52,.68,.39,.69]]},
+  {title:'Cylinder', caption:'Cylinder · HOT3D 003521 · RGB-only input', focus:[[0,.56,.61,.53,.60],[3.25,.52,.62,.56,.60],[4.98,.48,.65,.63,.75]]}
 ];
 function framing(keys, time) {
   let i = 1;
