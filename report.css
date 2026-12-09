@@ -452,3 +452,7 @@ html[lang="en"] .node span,html[lang="en"] .mechanism-steps span,html[lang="en"]
 .rodex-wordmark{font-family:Geist,system-ui,sans-serif!important;font-size:31px;font-weight:700;letter-spacing:-1.6px;padding:8px 12px;}
 .rodex-language{padding:7px 10px;}
 @media(max-width:700px){.rodex-brand{left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));padding:0}.rodex-wordmark{font-size:26px;padding:7px 10px}}
+/* Independent wordmark set in Outfit (SIL Open Font License 1.1; included). */
+@font-face{font-family:Rodex Outfit;src:url('brand-font/Outfit.ttf') format('truetype');font-weight:100 900;font-style:normal;font-display:swap;}
+.rodex-wordmark{font-family:'Rodex Outfit',Geist,system-ui,sans-serif!important;font-size:36px;font-weight:650;letter-spacing:-1.35px;line-height:.98;padding:9px 12px 10px;}
+@media(max-width:700px){.rodex-wordmark{font-size:30px;padding:8px 10px 9px;letter-spacing:-1.1px}}
