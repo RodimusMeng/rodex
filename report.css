@@ -446,3 +446,9 @@ dialog::backdrop {background: #20243191; -webkit-backdrop-filter: blur(5px); bac
 .rodex-brand a:focus-visible{outline:2px solid #fff;outline-offset:3px;}
 html[lang="en"] .node span,html[lang="en"] .mechanism-steps span,html[lang="en"] .input-lanes span{overflow-wrap:break-word;}
 @media(max-width:700px){.rodex-brand{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:7px 10px;gap:10px}.rodex-wordmark{font-size:24px}}
+/* Brand marks the leading edge; locale stays independently accessible. */
+.rodex-brand{left:max(24px,env(safe-area-inset-left));right:max(24px,env(safe-area-inset-right));padding:0;border-radius:0;background:none;backdrop-filter:none;justify-content:space-between;pointer-events:none;}
+.rodex-brand a{pointer-events:auto;background:rgba(28,27,25,.83);backdrop-filter:blur(14px);border-radius:8px;}
+.rodex-wordmark{font-family:Geist,system-ui,sans-serif!important;font-size:31px;font-weight:700;letter-spacing:-1.6px;padding:8px 12px;}
+.rodex-language{padding:7px 10px;}
+@media(max-width:700px){.rodex-brand{left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));padding:0}.rodex-wordmark{font-size:26px;padding:7px 10px}}
