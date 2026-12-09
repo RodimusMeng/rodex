@@ -243,6 +243,7 @@ const scrollCue = one('.scroll-cue');
 function updateSection() {
   // The cover can still occupy part of the screen after the reading position has changed.
   const pastCover = cover.getBoundingClientRect().bottom <= 1;
+  document.documentElement.dataset.rodexCover = cover.getBoundingClientRect().bottom > 72 ? 'on' : 'off';
   if (pastCover !== chapterNav.classList.contains('is-visible')) {
     if (!pastCover && chapterNav.contains(document.activeElement)) {
       scrollCue.focus({preventScroll: true});
