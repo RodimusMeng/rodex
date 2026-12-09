@@ -437,34 +437,19 @@ dialog::backdrop {background: #20243191; -webkit-backdrop-filter: blur(5px); bac
   .page-nav,.scroll-cue,.glass-edge,dialog::backdrop {-webkit-backdrop-filter: none; backdrop-filter: none}
 }
 
-
-/* Rodex wordmark and locale switch; unobtrusive above the existing showcase. */
-.rodex-brand{position:fixed;z-index:100;top:max(18px,env(safe-area-inset-top));right:max(24px,env(safe-area-inset-right));display:flex;align-items:center;gap:17px;padding:8px 12px;border-radius:12px;background:rgba(28,27,25,.83);backdrop-filter:blur(14px);color:#fff;}
-.rodex-brand a{font-family:Geist,system-ui,sans-serif;text-decoration:none;color:inherit;white-space:nowrap;}
-.rodex-wordmark{font-size:27px;font-weight:700;letter-spacing:-1.55px;line-height:1.02;}
-.rodex-language{font-size:12px;font-weight:550;letter-spacing:0.01em;border:1px solid rgba(255,255,255,.45);border-radius:7px;padding:5px 8px;}
-.rodex-brand a:focus-visible{outline:2px solid #fff;outline-offset:3px;}
+/* Adaptive transparent glass; independent Rodex vector wordmark. */
+.rodex-brand{position:fixed;z-index:100;top:max(18px,env(safe-area-inset-top));left:max(22px,env(safe-area-inset-left));right:auto;display:inline-flex;align-items:center;gap:12px;padding:8px 9px 8px 13px;border:1px solid rgba(255,255,255,.39);border-radius:999px;color:#fff;background:linear-gradient(155deg,rgba(255,255,255,.23) 0%,rgba(255,255,255,.075) 50%,rgba(255,255,255,.15) 100%);-webkit-backdrop-filter:blur(22px) saturate(165%) brightness(1.08);backdrop-filter:blur(22px) saturate(165%) brightness(1.08);box-shadow:inset 0 1px 1px rgba(255,255,255,.66),inset 0 -1px 1px rgba(255,255,255,.17),0 8px 24px rgba(0,0,0,.14);isolation:isolate;}
+.rodex-brand::before{content:'';position:absolute;pointer-events:none;inset:1px;border-radius:inherit;border-top:1px solid rgba(255,255,255,.34);}
+.rodex-brand a{position:relative;text-decoration:none;color:inherit;white-space:nowrap;}
+.rodex-wordmark{display:flex;align-items:center;justify-content:center;min-height:34px;line-height:0;padding:0 1px;}
+.rodex-wordmark img{display:block;width:122px;height:31px;object-fit:contain;filter:drop-shadow(0 1px 2px rgba(0,0,0,.22));}
+.rodex-language{display:grid;place-items:center;min-width:37px;min-height:34px;padding:0 9px;border:1px solid rgba(255,255,255,.44);border-radius:999px;background:rgba(255,255,255,.11);font-family:Geist,system-ui,sans-serif;font-size:12px;font-weight:600;text-shadow:0 1px 2px rgba(0,0,0,.25);}
+.rodex-language:hover{background:rgba(255,255,255,.23)}
+.rodex-brand a:focus-visible{outline:2px solid currentColor;outline-offset:3px;border-radius:6px}
+html[data-rodex-cover="off"] .rodex-brand{color:#28251f;background:linear-gradient(145deg,rgba(255,255,255,.7),rgba(255,255,255,.35));border-color:rgba(255,255,255,.65);box-shadow:inset 0 1px 1px rgba(255,255,255,.83),0 4px 20px rgba(46,39,28,.10);}
+html[data-rodex-cover="off"] .rodex-wordmark img{filter:brightness(0) opacity(.86);}
+html[data-rodex-cover="off"] .rodex-language{text-shadow:none;border-color:rgba(44,40,34,.20);background:rgba(255,255,255,.30);}
 html[lang="en"] .node span,html[lang="en"] .mechanism-steps span,html[lang="en"] .input-lanes span{overflow-wrap:break-word;}
-@media(max-width:700px){.rodex-brand{top:max(12px,env(safe-area-inset-top));right:max(12px,env(safe-area-inset-right));padding:7px 10px;gap:10px}.rodex-wordmark{font-size:24px}}
-/* Brand marks the leading edge; locale stays independently accessible. */
-.rodex-brand{left:max(24px,env(safe-area-inset-left));right:max(24px,env(safe-area-inset-right));padding:0;border-radius:0;background:none;backdrop-filter:none;justify-content:space-between;pointer-events:none;}
-.rodex-brand a{pointer-events:auto;background:rgba(28,27,25,.83);backdrop-filter:blur(14px);border-radius:8px;}
-.rodex-wordmark{font-family:Geist,system-ui,sans-serif!important;font-size:31px;font-weight:700;letter-spacing:-1.6px;padding:8px 12px;}
-.rodex-language{padding:7px 10px;}
-@media(max-width:700px){.rodex-brand{left:max(12px,env(safe-area-inset-left));right:max(12px,env(safe-area-inset-right));padding:0}.rodex-wordmark{font-size:26px;padding:7px 10px}}
-/* Independent wordmark set in Outfit (SIL Open Font License 1.1; included). */
-@font-face{font-family:Rodex Outfit;src:url('brand-font/Outfit.ttf') format('truetype');font-weight:100 900;font-style:normal;font-display:swap;}
-.rodex-wordmark{font-family:'Rodex Outfit',Geist,system-ui,sans-serif!important;font-size:36px;font-weight:650;letter-spacing:-1.35px;line-height:.98;padding:9px 12px 10px;}
-@media(max-width:700px){.rodex-wordmark{font-size:30px;padding:8px 10px 9px;letter-spacing:-1.1px}}
-/* Liquid-glass identity: no opaque or black backplate. */
-.rodex-brand{left:max(22px,env(safe-area-inset-left));right:auto;top:max(18px,env(safe-area-inset-top));display:inline-flex;justify-content:flex-start;gap:13px;padding:8px 10px 8px 14px;border:1px solid rgba(255,255,255,.39);border-radius:999px;background:linear-gradient(155deg,rgba(255,255,255,.22),rgba(255,255,255,.065) 51%,rgba(255,255,255,.14));-webkit-backdrop-filter:blur(22px) saturate(165%) brightness(1.08);backdrop-filter:blur(22px) saturate(165%) brightness(1.08);box-shadow:inset 0 1px 1px rgba(255,255,255,.55),inset 0 -1px 1px rgba(255,255,255,.13),0 7px 22px rgba(0,0,0,.18);pointer-events:auto;color:#fff;}
-.rodex-brand::before{content:'';position:absolute;pointer-events:none;inset:1px;border-radius:inherit;border-top:1px solid rgba(255,255,255,.25);}
-.rodex-brand a{position:relative;padding:0;color:inherit;background:transparent;-webkit-backdrop-filter:none;backdrop-filter:none;border:0;}
-.rodex-wordmark{font-size:36px;font-weight:650;letter-spacing:-1.25px;line-height:1;text-shadow:0 1px 3px rgba(0,0,0,.30);}
-.rodex-brand .rodex-language{display:grid;place-items:center;min-width:37px;min-height:34px;padding:0 9px;border:1px solid rgba(255,255,255,.44);border-radius:999px;background:rgba(255,255,255,.11);font-weight:600;font-size:12px;text-shadow:0 1px 2px rgba(0,0,0,.25);}
-.rodex-language:hover{background:rgba(255,255,255,.24);}
-html[data-rodex-cover="off"] .rodex-brand{color:#28251f;background:linear-gradient(145deg,rgba(255,255,255,.67),rgba(255,255,255,.31));border-color:rgba(255,255,255,.64);box-shadow:inset 0 1px 1px rgba(255,255,255,.82),0 4px 20px rgba(46,39,28,.10);}
-html[data-rodex-cover="off"] .rodex-brand a{text-shadow:none;}
-html[data-rodex-cover="off"] .rodex-brand .rodex-language{border-color:rgba(44,40,34,.20);background:rgba(255,255,255,.30);}
-@media(max-width:700px){.rodex-brand{left:max(13px,env(safe-area-inset-left));right:auto;top:max(13px,env(safe-area-inset-top));gap:10px;padding:7px 8px 7px 12px}.rodex-wordmark{font-size:30px;letter-spacing:-1px}.rodex-brand .rodex-language{min-height:30px;min-width:33px;padding:0 7px}}
-@supports not (backdrop-filter:blur(2px)){.rodex-brand{background:rgba(216,228,234,.36)}}
+@media(max-width:700px){.rodex-brand{left:max(13px,env(safe-area-inset-left));top:max(13px,env(safe-area-inset-top));gap:9px;padding:6px 7px 6px 11px}.rodex-wordmark{min-height:30px}.rodex-wordmark img{width:102px;height:26px}.rodex-language{min-height:30px;min-width:33px;padding:0 7px}}
+@media(prefers-reduced-transparency:reduce){.rodex-brand{-webkit-backdrop-filter:none;backdrop-filter:none;background:rgba(62,66,67,.88)}html[data-rodex-cover="off"] .rodex-brand{background:#f8f6ef}}
+@supports not (backdrop-filter:blur(2px)){.rodex-brand{background:rgba(216,228,234,.38)}}
