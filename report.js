@@ -278,3 +278,7 @@ window.addEventListener('pageshow',onViewportChange);
 window.addEventListener('hashchange',onViewportChange);
 document.addEventListener('visibilitychange',()=>{if(document.hidden)playingDemo?.pause();syncCover()});
 showCover(0,false);updateSection();
+
+
+const langSwitch = document.querySelector('[data-language-switch]');
+if(langSwitch) langSwitch.addEventListener('click', () => { if(location.hash) langSwitch.href = langSwitch.href.split('#')[0] + location.hash; });

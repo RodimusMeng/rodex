@@ -1,142 +1,143 @@
 <!doctype html>
-<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eee7d9"><title>手与物之间 · Dex</title><link rel="stylesheet" href="report.css?v=3"><script defer src="data.js"></script><script defer src="frames.js"></script><script defer src="report.js"></script></head>
-<body><main>
-<section id="cover" aria-label="HOT3D 封面"><div class="reel" id="reel"><div class="shot"><video muted playsinline preload="auto" poster="visuals/pitcher-pair.jpg" src="visuals/pitcher-pair.mp4" aria-label="Pitcher 原片与 Sharpa Hand 同步对照"></video><canvas aria-hidden="true"></canvas></div>
-<div class="shot"><video muted playsinline preload="metadata" poster="visuals/mug-pair.jpg" src="visuals/mug-pair.mp4" aria-label="Mug 原片与 Wuji Hand 2.1 同步对照"></video><canvas aria-hidden="true"></canvas></div>
-<div class="shot"><video muted playsinline preload="metadata" poster="visuals/cylinder-pair.jpg" src="visuals/cylinder-pair.mp4" aria-label="Cylinder 原片与 灵巧手 同步对照"></video><canvas aria-hidden="true"></canvas></div>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="theme-color" content="#eee7d9"><title>Rodex · Dexterous Retargeting</title><link rel="stylesheet" href="report.css?v=4"><script defer src="data.en.js"></script><script defer src="frames.js"></script><script defer src="report.en.js"></script></head>
+<body><header class="rodex-brand"><a class="rodex-wordmark" href="#cover" aria-label="Rodex home">Rodex</a><a class="rodex-language" data-language-switch href="zh.html" lang="zh-CN" aria-label="Switch to Chinese">中文</a></header><main>
+<section id="cover" aria-label="HOT3D showcase"><div class="reel" id="reel"><div class="shot"><video muted playsinline preload="auto" poster="visuals/pitcher-pair.jpg" src="visuals/pitcher-pair.mp4" aria-label="Pitcher demonstration and Sharpa Hand, synchronized"></video><canvas aria-hidden="true"></canvas></div>
+<div class="shot"><video muted playsinline preload="metadata" poster="visuals/mug-pair.jpg" src="visuals/mug-pair.mp4" aria-label="Mug demonstration and Wuji Hand 2.1, synchronized"></video><canvas aria-hidden="true"></canvas></div>
+<div class="shot"><video muted playsinline preload="metadata" poster="visuals/cylinder-pair.jpg" src="visuals/cylinder-pair.mp4" aria-label="Cylinder demonstration and dexterous hand, synchronized"></video><canvas aria-hidden="true"></canvas></div>
 </div><div class="glass-edge" aria-hidden="true"></div>
-<div class="cover-title"><h1 lang="en">Pitcher</h1><p id="cover-caption">水壶 · Sharpa Hand</p><div class="filmctrl" aria-label="封面影片"><div id="marks"></div><button id="pause" aria-label="暂停影片">Ⅱ</button></div></div>
-<a class="scroll-cue" href="#method" aria-label="下滑浏览管线"><span class="cue-arrow" aria-hidden="true"></span></a></section>
+<div class="cover-title"><h1 lang="en">Pitcher</h1><p id="cover-caption">Pitcher · Sharpa Hand</p><div class="filmctrl" aria-label="Showcase film"><div id="marks"></div><button id="pause" aria-label="Pause film">Ⅱ</button></div></div>
+<a class="scroll-cue" href="#method" aria-label="Scroll to pipeline"><span class="cue-arrow" aria-hidden="true"></span></a></section>
 <section id="method" class="page" aria-labelledby="pipeline-heading"><div class="inner">
-<div class="mast">手物交互重定向</div><div class="section-head"><h2 id="pipeline-heading">管线</h2><div class="subtabs" id="method-tabs" aria-label="管线视图"><button aria-pressed="true" aria-controls="pipeline-view">输入与处理</button><button aria-pressed="false" aria-controls="runtime-view">Agent Harness</button></div></div>
+<div class="mast">Hand–object retargeting</div><div class="section-head"><h2 id="pipeline-heading">Pipeline</h2><div class="subtabs" id="method-tabs" aria-label="Pipeline views"><button aria-pressed="true" aria-controls="pipeline-view">Inputs & processing</button><button aria-pressed="false" aria-controls="runtime-view">Agent Harness</button></div></div>
 <div class="method-body" id="pipeline-view">
-  <p class="intro">用同一条源时间轴，把人手示范变成物体目标、目标手轨迹和真实腕指控制。</p>
-  <div class="flow" aria-label="强弱输入到交付的数据流">
-    <div class="flow-col"><div class="node"><b>强输入</b><span>原片与标定<br>物体几何与 GT</span></div><div class="node"><b>弱输入</b><span>原片与可用几何<br>可见的手物接触</span></div></div>
-    <div class="flow-col"><div class="node"><b>Prelude</b><span>语义综述与关键节点<br>可交互无手场景</span></div></div>
-    <div class="flow-col"><div class="node"><b>运动学</b><span>目标手挂载、首帧 IK<br>全段腕指参考</span></div></div>
-    <div class="flow-col"><div class="node"><b>动力学</b><span>实际腕指控制<br>物体轨迹与接触载荷</span></div></div>
-    <div class="flow-col"><div class="node"><b>交付</b><span>整段物理与语义签收<br>同钟原片对照与指标</span></div></div>
+  <p class="intro">Transform human demonstrations into object targets, robot-hand trajectories and physically executed wrist–finger control on a shared source timeline.</p>
+  <div class="flow" aria-label="Data flow from strong and weak inputs to delivery">
+    <div class="flow-col"><div class="node"><b>Strong input</b><span>Source video & calibration<br>Object geometry & GT</span></div><div class="node"><b>Weak input</b><span>Video & available geometry<br>Visible hand–object contact</span></div></div>
+    <div class="flow-col"><div class="node"><b>Prelude</b><span>Semantic overview & key moments<br>Interactive hand-free scene</span></div></div>
+    <div class="flow-col"><div class="node"><b>Kinematics</b><span>Target hand & initial IK<br>Full wrist–finger reference</span></div></div>
+    <div class="flow-col"><div class="node"><b>Dynamics</b><span>Executed wrist–finger control<br>Object motion & contact loads</span></div></div>
+    <div class="flow-col"><div class="node"><b>Delivery</b><span>Full physical and semantic validation<br>Synchronized comparison & metrics</span></div></div>
     <svg class="connectors" aria-hidden="true"></svg>
   </div>
-  <div class="mechanisms" aria-label="管线各阶段机制">
+  <div class="mechanisms" aria-label="Pipeline mechanisms">
     <details class="mechanism" open>
-      <summary><span><strong>强输入与弱输入</strong></span></summary>
+      <summary><span><strong>Strong and weak inputs</strong></span></summary>
       <div class="mechanism-content">
-        <div class="input-lanes"><div><b>强输入</b><span>原片 · 标定 · GT</span><span>配准真实位姿</span></div><div><b>弱输入</b><span>原片 · 几何 · 可见接触</span><span>推断位姿与接触</span></div><strong>同一源时间轴<br>全段物体目标</strong></div>
-        <p class="diagram-note">有 GT 时直接读取物体轨迹和末态。缺 GT 时用前后可见帧与物理约束缩小推断范围。</p>
+        <div class="input-lanes"><div><b>Strong input</b><span>Video · calibration · GT</span><span>Align measured poses</span></div><div><b>Weak input</b><span>Video · geometry · visible contact</span><span>Infer poses and contacts</span></div><strong>One source timeline<br>Full object targets</strong></div>
+        <p class="diagram-note">Use object trajectories and final states directly when GT is available. When it is missing, narrow the inference using visible frames and physical constraints.</p>
       </div>
     </details>
     <details class="mechanism">
       <summary><span><strong>Prelude</strong></span></summary>
       <div class="mechanism-content">
-        <ol class="mechanism-steps"><li><b>读示范</b><span>综述定任务、双手分工和末态</span></li><li><b>标节点</b><span>把接触、换手、操作和撤离落到时间轴</span></li><li><b>装物体</b><span>对齐几何，建立支撑、碰撞和功能关节</span></li><li><b>试功能</b><span>用无手场景检查承托、配合和行程</span></li></ol>
-        <p class="diagram-note">语义整理和场景装配可以并行，在同一物体和节点上汇合。</p>
+        <ol class="mechanism-steps"><li><b>Read the demonstration</b><span>Summarize task, hand roles and final state</span></li><li><b>Mark key moments</b><span>Align contact, handoff, manipulation and release to time</span></li><li><b>Assemble objects</b><span>Align geometry, supports, collisions and functional joints</span></li><li><b>Test functionality</b><span>Check support, fit and travel in the hand-free scene</span></li></ol>
+        <p class="diagram-note">Semantic interpretation and scene assembly can proceed in parallel, converging on the same objects and key moments.</p>
       </div>
     </details>
     <details class="mechanism">
-      <summary><span><strong>运动学</strong></span></summary>
+      <summary><span><strong>Kinematics</strong></span></summary>
       <div class="mechanism-content">
-        <div class="motion-line"><b>物体局部坐标</b><span>方向 · 握位 · 时刻</span><b>目标手</b><span>Sharpa / Wuji</span></div>
-        <ol class="mechanism-steps"><li><b>首帧 IK</b><span>按目标手关节求初始姿态</span></li><li><b>沿源时钟求解</b><span>接近 → 握持 → 转移 → 撤手</span></li><li><b>FK 回查</b><span>核对可达、净空与衔接</span></li></ol>
-        <p class="diagram-note">换手型时保留物体操作意图，腕指轨迹按新本体重求。</p>
+        <div class="motion-line"><b>Object-local coordinates</b><span>Direction · grasp location · time</span><b>Target hand</b><span>Sharpa / Wuji</span></div>
+        <ol class="mechanism-steps"><li><b>Initial IK</b><span>Solve the initial target-hand joint pose</span></li><li><b>Solve along source time</b><span>Approach → grasp → transfer → release</span></li><li><b>FK inspection</b><span>Check reachability, clearance and continuity</span></li></ol>
+        <p class="diagram-note">When changing hand embodiments, retain the object's functional intent and solve wrist–finger trajectories for the new hand.</p>
       </div>
     </details>
     <details class="mechanism">
-      <summary><span><strong>动力学与签收</strong></span></summary>
+      <summary><span><strong>Dynamics & validation</strong></span></summary>
       <div class="mechanism-content">
-        <ol class="mechanism-steps"><li><b>物体需要什么</b><span>质量 · 重心 · 摩擦 · 力臂</span></li><li><b>承托如何分工</b><span>环境与双手提供的力和力矩</span></li><li><b>腕指怎样配合</b><span>接触面 · 闭合 · 施力 · 卸力</span></li><li><b>实控发生什么</b><span>滑移 · 载荷 · 位姿 · 关节行程</span></li></ol>
-        <div class="diagram-compare"><p><b>短窗</b> 看一次调整是否真的承住物体</p><p><b>整段</b> 对照原片、节点和 GT，复核功能、承托转移与末态</p></div>
+        <ol class="mechanism-steps"><li><b>What does the object need?</b><span>Mass · center of mass · friction · moment arm</span></li><li><b>How is support shared?</b><span>Forces and torques from the environment and both hands</span></li><li><b>How do wrist & fingers cooperate?</b><span>Contact · closure · loading · unloading</span></li><li><b>What happens in execution?</b><span>Slip · loads · poses · joint travel</span></li></ol>
+        <div class="diagram-compare"><p><b>Short rollout</b> Check whether an adjustment actually supports the object</p><p><b>Full rollout</b> Compare source, key moments and GT; verify function, support transfers and final state</p></div>
       </div>
     </details>
   </div>
 </div>
 <div class="method-body" id="runtime-view" hidden>
-  <p class="intro">同一 Agent 决定试什么、怎么看物体效果，以及保留哪个版本。物理结果驱动下一轮。</p>
-  <div class="flow loop" aria-label="Agent 试控和证据反馈循环">
-    <div class="flow-col"><div class="node"><b>定位源节点</b><span>全段任务、最佳父版、最早失效</span></div></div>
-    <div class="flow-col"><div class="node"><b>提出物理假设</b><span>选适用方法，预计物体效果</span></div></div>
-    <div class="flow-col"><div class="node"><b>工作台试控</b><span>积分、量测、原片与仿真对照</span></div></div>
-    <div class="flow-col"><div class="node"><b>选版并写回</b><span>比对父版与后续节点，接续下一轮</span></div></div>
+  <p class="intro">The same agent chooses what to try, how to assess object behavior, and which control to retain. Physical results inform the next iteration.</p>
+  <div class="flow loop" aria-label="Agent control trials and evidence feedback">
+    <div class="flow-col"><div class="node"><b>Locate key moments</b><span>Full task, best parent, earliest failure</span></div></div>
+    <div class="flow-col"><div class="node"><b>Form a physical hypothesis</b><span>Select a method and predict object behavior</span></div></div>
+    <div class="flow-col"><div class="node"><b>Workbench rollout</b><span>Integrate, measure, compare source and simulation</span></div></div>
+    <div class="flow-col"><div class="node"><b>Retain a control revision</b><span>Check the parent and later moments; continue</span></div></div>
     <svg class="connectors" aria-hidden="true"></svg>
   </div>
-  <div class="mechanisms" aria-label="Agent Harness 各模块机制">
+  <div class="mechanisms" aria-label="Agent harness mechanisms">
     <details class="mechanism" open>
-      <summary><span><strong>Loop · 从假设到实控结果</strong></span></summary>
+      <summary><span><strong>Loop · From hypothesis to physical execution</strong></span></summary>
       <div class="mechanism-content">
-        <ol class="mechanism-steps"><li><b>定位</b><span>从全段找到最早失效的物体关系</span></li><li><b>假设</b><span>选父版，写下预期变化</span></li><li><b>试控</b><span>按问题选择短窗或整段</span></li><li><b>选版</b><span>比较受影响节点，继承或回退</span></li></ol>
-        <p class="diagram-note">例如抬腕后，先看对向指面是否承重，再查杯轴和落座是否保持。有效前缀沿父版继续，Agent 根据物体结果决定下一轮。</p>
+        <ol class="mechanism-steps"><li><b>Locate</b><span>Find the earliest failed object relationship</span></li><li><b>Hypothesize</b><span>Select a parent and intended change</span></li><li><b>Run</b><span>Choose short or full rollout as needed</span></li><li><b>Retain</b><span>Compare affected moments; keep or revert</span></li></ol>
+        <p class="diagram-note">After raising a wrist, for example, first check whether opposing fingers carry the load, then whether the cup axis and placement remain correct. Continue from the retained effective prefix; physical results determine the next action.</p>
       </div>
     </details>
     <details class="mechanism">
-      <summary><span><strong>工作台 · 物理量测、仿真摄影与代码</strong></span></summary>
+      <summary><span><strong>Workbench · Physics measurements, simulation cameras & code</strong></span></summary>
       <div class="mechanism-content">
-        <ul class="mechanism-tags"><li>对象物性与净空</li><li>接触力和力矩</li><li>掌内滑移</li><li>局部实控</li><li>脚本与诊断图</li></ul>
-        <div class="tool-views"><figure><img loading="lazy" src="visuals/context-0.jpg" alt="全景仿真机位"><figcaption>全景</figcaption></figure><figure><img loading="lazy" src="visuals/manipulation-0.jpg" alt="操作仿真机位"><figcaption>操作</figcaption></figure><figure><img loading="lazy" src="visuals/contact_detail-0.jpg" alt="接触特写仿真机位"><figcaption>接触特写</figcaption></figure></div>
-        <div class="diagram-note tool-note"><p>每组拍五个不同方向，逐张看信息增量，只重拍无效图。也可独立拍本侧／对侧。用源节点、原片和 GT 对齐后，与实测载荷互证。</p><button class="text-link" id="view-open">打开三组五张对照 ↗</button></div>
+        <ul class="mechanism-tags"><li>Object properties & clearance</li><li>Contact forces & torques</li><li>In-hand slip</li><li>Local physical execution</li><li>Scripts & diagnostic plots</li></ul>
+        <div class="tool-views"><figure><img loading="lazy" src="visuals/context-0.jpg" alt="Wide simulation view"><figcaption>Wide</figcaption></figure><figure><img loading="lazy" src="visuals/manipulation-0.jpg" alt="Manipulation simulation view"><figcaption>Manipulation</figcaption></figure><figure><img loading="lazy" src="visuals/contact_detail-0.jpg" alt="Contact close-up simulation view"><figcaption>Contact close-up</figcaption></figure></div>
+        <div class="diagram-note tool-note"><p>Capture five distinct views in each group; check the information added by each and retake ineffective images only. Inspect either side independently. Align source moments, video and GT with measured loads.</p><button class="text-link" id="view-open">Open three sets of five views ↗</button></div>
       </div>
     </details>
     <details class="mechanism">
-      <summary><span><strong>历史读取 · 工作集、原件与恢复</strong></span></summary>
+      <summary><span><strong>History · Working set, artifacts & recovery</strong></span></summary>
       <div class="mechanism-content">
-        <div class="memory-stack"><div><b>当前工作集</b><span>最佳父版 · 节点 · 已确认事实 · 下一步</span></div><div><b>历史索引</b><span>按对象、阶段或字段定向读回</span></div><div><b>完整原件</b><span>事件 · 图像 · 控制 · 回放 · 临时方法</span></div></div>
-        <p class="diagram-note">上下文压缩从旧轮中保留工作集和原件引用，断点恢复沿原候选继续。历史样本中，50 个只读历史的模型轮累计 11.48 分钟，定向读回主要节省模型往返。</p>
+        <div class="memory-stack"><div><b>Current working set</b><span>Best parent · key moments · confirmed facts · next step</span></div><div><b>History index</b><span>Targeted retrieval by object, stage or field</span></div><div><b>Complete artifacts</b><span>Events · images · controls · replays · temporary methods</span></div></div>
+        <p class="diagram-note">Context compaction preserves the working set and references to original artifacts. Recovery continues from the original candidate. In one historical sample, 50 model turns spent only reading history took 11.48 minutes; targeted retrieval mainly saves model round trips.</p>
       </div>
     </details>
     <details class="mechanism">
-      <summary><span><strong>Skill · 发现、执行与滚动维护</strong></span></summary>
+      <summary><span><strong>Skills · Discovery, execution & continuous maintenance</strong></span></summary>
       <div class="mechanism-content">
-        <ul class="mechanism-tags"><li>受力与承托</li><li>抓握与净空</li><li>机构与方向</li><li>表面与工具</li><li>同钟观察</li><li>腕指修订</li><li>全段复查</li></ul>
-        <ol class="mechanism-steps"><li><b>发现</b><span>用问题找到 HOT3D 等积累的方法</span></li><li><b>展开</b><span>按需看适用条件、范例与代码</span></li><li><b>试用</b><span>直接运行、改成本案版本或自写</span></li><li><b>沉淀</b><span>会话内留临时版，结案复盘后入库</span></li></ol>
-        <p class="diagram-note">共享库同时保存说明、实际代码和实测例子。好用的方法在下一案可以直接找到。</p>
+        <ul class="mechanism-tags"><li>Forces & support</li><li>Grasp & clearance</li><li>Mechanisms & directions</li><li>Surfaces & tools</li><li>Synchronized observation</li><li>Wrist–finger revisions</li><li>Full-trajectory review</li></ul>
+        <ol class="mechanism-steps"><li><b>Discover</b><span>Find relevant methods from HOT3D and past tasks</span></li><li><b>Inspect</b><span>Read applicability, examples and code as needed</span></li><li><b>Apply</b><span>Run directly, adapt to the case, or write code</span></li><li><b>Accumulate</b><span>Keep local methods; publish after reviewing the task</span></li></ol>
+        <p class="diagram-note">The shared library retains explanations, executable code and measured examples so useful methods can be found directly for later cases.</p>
       </div>
     </details>
     <details class="mechanism">
-      <summary><span><strong>缓存 · 同版计算、像素与模型请求前缀</strong></span></summary>
+      <summary><span><strong>Caching · Same-state computations, pixels & model-request prefixes</strong></span></summary>
       <div class="mechanism-content">
-        <div class="prefix-flow" aria-label="相同模型请求前缀的示意"><div><b>上一轮</b><span>角色与工具</span><span>源证据</span><span>已收图</span><span>历史</span><i></i></div><div><b>这一轮</b><span>角色与工具</span><span>源证据</span><span>已收图</span><span>历史</span><em>新增</em></div></div>
-        <p class="diagram-note">图像和历史稳定地留在原位置，新内容追加在尾部。挪动旧图会从差异处截断前缀。上下文压缩开启新前缀；供应方支持时可沿原响应发送增量。</p>
+        <div class="prefix-flow" aria-label="Model request prefix reuse illustration"><div><b>Previous turn</b><span>Role & tools</span><span>Source evidence</span><span>Received images</span><span>History</span><i></i></div><div><b>Current turn</b><span>Role & tools</span><span>Source evidence</span><span>Received images</span><span>History</span><em>New</em></div></div>
+        <p class="diagram-note">Images and history stay in place while new content is appended. Moving old images invalidates the prefix from the changed point. Context compaction starts a fresh prefix; supported providers can continue incrementally from the prior response.</p>
         <figure class="cache-study">
-          <figcaption><strong>历史样本 · 缓存 token 占输入 token</strong><span>986 轮，983 次请求有计量；各组可重叠。</span></figcaption>
+          <figcaption><strong>Historical sample · Cached input token share</strong><span>986 turns; 983 requests with usage data. Groups may overlap.</span></figcaption>
           <div class="cache-series">
-            <div><span>正常追加</span><meter min="0" max="100" value="85.38" aria-label="正常追加缓存占比">85.38%</meter><b>85.38%</b></div>
-            <div><span>上一轮图片改变前缀</span><meter min="0" max="100" value="68.03" aria-label="图片改变前缀时的缓存占比">68.03%</meter><b>68.03%</b></div>
-            <div><span>上下文压缩后</span><meter min="0" max="100" value="58.22" aria-label="上下文压缩后的缓存占比">58.22%</meter><b>58.22%</b></div>
+            <div><span>Normal append</span><meter min="0" max="100" value="85.38" aria-label="Cache share with normal append">85.38%</meter><b>85.38%</b></div>
+            <div><span>Prior-turn image changes prefix</span><meter min="0" max="100" value="68.03" aria-label="Cache share with changed image prefix">68.03%</meter><b>68.03%</b></div>
+            <div><span>After compaction</span><meter min="0" max="100" value="58.22" aria-label="Cache share after compaction">58.22%</meter><b>58.22%</b></div>
           </div>
         </figure>
-        <div class="diagram-compare"><p><b>仿真</b> 只重算改动后受影响的时段</p><p><b>图像</b> 同状态与机位复用渲染。一次复用了 15 张图，22.28 秒降至 3.18 秒</p></div>
+        <div class="diagram-compare"><p><b>Simulation</b> Recompute only the affected interval</p><p><b>Images</b> Reuse renders for the same state and camera. One 15-image reuse reduced 22.28 s to 3.18 s.</p></div>
       </div>
     </details>
   </div>
 </div>
 </div></section>
 <section id="demo" class="page" aria-labelledby="results-heading"><div class="inner">
-<div class="mast"><span lang="en">OakInk2</span><i aria-hidden="true"></i>近 50 例</div><h2 id="results-heading">物体表面重建精度</h2>
-<div class="metrics" aria-label="项目近50例汇总"><div><b>76.13<span>%</span></b><small>F-5 ↑</small></div><div><b>83.21<span>%</span></b><small>F-10 ↑</small></div><div><b>1.891</b><small>CD ↓ · 10⁻²</small></div></div>
-<div class="tablebox"><table><thead><tr><th>方法</th><th>视频数</th><th>F-5 ↑</th><th>F-10 ↑</th><th>CD ↓</th></tr></thead><tbody><tr><th scope="row">HO</th><td>25</td><td>28.46</td><td>52.18</td><td>4.64</td></tr><tr><th scope="row">IHOI</th><td>25</td><td>13.22</td><td>24.29</td><td>7.75</td></tr><tr><th scope="row">HORSE</th><td>25</td><td>14.85</td><td>31.97</td><td>6.94</td></tr><tr><th scope="row">MCC-HO</th><td>25</td><td>27.61</td><td>50.35</td><td>4.14</td></tr><tr><th scope="row">G-HOP</th><td>25</td><td>24.69</td><td>43.87</td><td>4.94</td></tr><tr><th scope="row">FoundationPose</th><td>25</td><td>30.92</td><td>53.20</td><td>4.26</td></tr><tr><th scope="row">Any6D</th><td>25</td><td>47.31</td><td>68.19</td><td>2.91</td></tr><tr><th scope="row">Do as I Do</th><td>25</td><td>49.84</td><td>61.15</td><td>2.24</td></tr><tr><th scope="row">Demo2Skill</th><td>25</td><td>61.99</td><td>79.28</td><td>2.22</td></tr></tbody><tfoot><tr><th>Dex</th><td>近 50</td><td>76.13</td><td>83.21</td><td>1.891</td></tr></tfoot></table></div><p class="footnote">Dex 为近 50 例汇总，对照方法各使用 25 段。F-5、F-10 的距离阈值分别取参考物体包围盒对角线的 5% 和 10%。</p>
+<div class="mast"><span lang="en">OakInk2</span><i aria-hidden="true"></i>Nearly 50 cases</div><h2 id="results-heading">Object surface reconstruction accuracy</h2>
+<div class="metrics" aria-label="Project summary, nearly 50 cases"><div><b>76.13<span>%</span></b><small>F-5 ↑</small></div><div><b>83.21<span>%</span></b><small>F-10 ↑</small></div><div><b>1.891</b><small>CD ↓ · 10⁻²</small></div></div>
+<div class="tablebox"><table><thead><tr><th>Method</th><th>Videos</th><th>F-5 ↑</th><th>F-10 ↑</th><th>CD ↓</th></tr></thead><tbody><tr><th scope="row">HO</th><td>25</td><td>28.46</td><td>52.18</td><td>4.64</td></tr><tr><th scope="row">IHOI</th><td>25</td><td>13.22</td><td>24.29</td><td>7.75</td></tr><tr><th scope="row">HORSE</th><td>25</td><td>14.85</td><td>31.97</td><td>6.94</td></tr><tr><th scope="row">MCC-HO</th><td>25</td><td>27.61</td><td>50.35</td><td>4.14</td></tr><tr><th scope="row">G-HOP</th><td>25</td><td>24.69</td><td>43.87</td><td>4.94</td></tr><tr><th scope="row">FoundationPose</th><td>25</td><td>30.92</td><td>53.20</td><td>4.26</td></tr><tr><th scope="row">Any6D</th><td>25</td><td>47.31</td><td>68.19</td><td>2.91</td></tr><tr><th scope="row">Do as I Do</th><td>25</td><td>49.84</td><td>61.15</td><td>2.24</td></tr><tr><th scope="row">Demo2Skill</th><td>25</td><td>61.99</td><td>79.28</td><td>2.22</td></tr></tbody><tfoot><tr><th>Rodex</th><td>Nearly 50</td><td>76.13</td><td>83.21</td><td>1.891</td></tr></tfoot></table></div><p class="footnote">Rodex aggregates nearly 50 cases, while each baseline uses 25 sequences. F-5 and F-10 use distance thresholds of 5% and 10% of the reference object's bounding-box diagonal, respectively.</p>
 <section id="additional-results" aria-labelledby="additional-results-heading">
-<div class="gallery-head"><h3 id="additional-results-heading">近期签收案例</h3><span class="counter">05 / OakInk2</span></div>
-<div class="tablebox"><table aria-label="近期签收案例的精度和耗时" style="min-width:760px;white-space:nowrap"><thead><tr><th scope="col" rowspan="2">任务</th><th scope="colgroup" colspan="3" style="text-align:center">全段精度</th><th scope="colgroup" colspan="4" style="text-align:center">有效耗时 · min</th></tr><tr><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th><th scope="col">Prelude</th><th scope="col">运动学</th><th scope="col">动力学</th><th scope="col">总计</th></tr></thead><tbody>
-<tr><th scope="row">将 USB 插入集线器 <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">5a9d8e3c</span></th><td>80.71</td><td>93.79</td><td>0.408</td><td>37.5</td><td>4.7</td><td>79.6</td><td>122.4</td></tr>
-<tr><th scope="row">将蓝色鼠标放入抽屉并关闭 <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">d68290a5</span></th><td>90.05</td><td>94.90</td><td>0.167</td><td>38.1</td><td>5.7</td><td>176.7</td><td>220.9</td></tr>
-<tr><th scope="row">右手合上笔记本电脑 <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">cec40864</span></th><td>96.09</td><td>99.93</td><td>0.053</td><td>29.7</td><td>3.2</td><td>34.0</td><td>67.2</td></tr>
-<tr><th scope="row">左手食指触碰台灯按钮 <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">f631d0fb</span></th><td>96.44</td><td>100.00</td><td>0.053</td><td>21.5</td><td>4.2</td><td>10.8</td><td>36.5</td></tr>
-<tr><th scope="row">打开笔记本电脑 <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">e983778a</span></th><td>87.10</td><td>95.90</td><td>0.126</td><td>34.5</td><td>9.2</td><td>45.7</td><td>89.5</td></tr>
-</tbody></table></div><p class="footnote">F-5、F-10 单位为 %，CD 为 ×10⁻²；有效耗时仅扣除已证实的技术停顿，合计含正常阶段交接。</p>
+<div class="gallery-head"><h3 id="additional-results-heading">Recent validated cases</h3><span class="counter">05 / OakInk2</span></div>
+<div class="tablebox"><table aria-label="Accuracy and runtime of recent validated cases" style="min-width:760px;white-space:nowrap"><thead><tr><th scope="col" rowspan="2">Task</th><th scope="colgroup" colspan="3" style="text-align:center">Full-trajectory accuracy</th><th scope="colgroup" colspan="4" style="text-align:center">Effective runtime · min</th></tr><tr><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th><th scope="col">Prelude</th><th scope="col">Kinematics</th><th scope="col">Dynamics</th><th scope="col">Total</th></tr></thead><tbody>
+<tr><th scope="row">Insert USB into hub <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">5a9d8e3c</span></th><td>80.71</td><td>93.79</td><td>0.408</td><td>37.5</td><td>4.7</td><td>79.6</td><td>122.4</td></tr>
+<tr><th scope="row">Place blue mouse in drawer and close it <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">d68290a5</span></th><td>90.05</td><td>94.90</td><td>0.167</td><td>38.1</td><td>5.7</td><td>176.7</td><td>220.9</td></tr>
+<tr><th scope="row">Close laptop with right hand <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">cec40864</span></th><td>96.09</td><td>99.93</td><td>0.053</td><td>29.7</td><td>3.2</td><td>34.0</td><td>67.2</td></tr>
+<tr><th scope="row">Touch lamp button with left index finger <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">f631d0fb</span></th><td>96.44</td><td>100.00</td><td>0.053</td><td>21.5</td><td>4.2</td><td>10.8</td><td>36.5</td></tr>
+<tr><th scope="row">Open laptop <span style="color:var(--muted);font-size:11px;font-weight:400;white-space:nowrap">e983778a</span></th><td>87.10</td><td>95.90</td><td>0.126</td><td>34.5</td><td>9.2</td><td>45.7</td><td>89.5</td></tr>
+</tbody></table></div><p class="footnote">F-5 and F-10 are percentages; CD is scaled by 10⁻². Effective runtime excludes confirmed technical downtime only and includes ordinary stage handoffs.</p>
 </section>
 <section id="peer-results" aria-labelledby="peer-results-heading">
-<div class="gallery-head"><h3 id="peer-results-heading">同序列代表性对照</h3><span class="counter">04 · 精选案例 · Sharpa</span></div>
-<div class="tablebox"><table aria-label="Dex、Do as I Do 与 SPIDER 的逐序列精度对比" style="min-width:920px;white-space:nowrap"><thead><tr><th scope="col" rowspan="2">任务</th><th scope="colgroup" colspan="3" style="text-align:center">Dex</th><th scope="colgroup" colspan="3" style="text-align:center">Do as I Do</th><th scope="colgroup" colspan="3" style="text-align:center">SPIDER</th></tr><tr><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th></tr></thead><tbody>
-<tr><th scope="row">USB 插入集线器 <span style="color:var(--muted);font-size:11px;font-weight:400">5a9d8e3c</span></th><td><strong>80.71</strong></td><td><strong>93.79</strong></td><td><strong>0.408</strong></td><td>66.44</td><td>67.09</td><td>24.623</td><td>72.23</td><td>88.56</td><td>1.102</td></tr>
-<tr><th scope="row">蓝鼠标入抽屉并关闭 <span style="color:var(--muted);font-size:11px;font-weight:400">d68290a5</span></th><td><strong>90.05</strong></td><td><strong>94.90</strong></td><td><strong>0.167</strong></td><td>64.10</td><td>71.39</td><td>3.300</td><td>88.95</td><td>93.31</td><td>0.262</td></tr>
-<tr><th scope="row">茶壶揭盖并放置 <span style="color:var(--muted);font-size:11px;font-weight:400">5a0652d1</span></th><td><strong>92.19</strong></td><td><strong>97.27</strong></td><td><strong>0.128</strong></td><td>47.13</td><td>50.83</td><td>21.646</td><td>—</td><td>—</td><td>—</td></tr>
-<tr><th scope="row">甜甜圈叠放面包 <span style="color:var(--muted);font-size:11px;font-weight:400">c635c44e</span></th><td><strong>94.79</strong></td><td><strong>99.28</strong></td><td><strong>0.076</strong></td><td>68.15</td><td>75.27</td><td>3.624</td><td>—</td><td>—</td><td>—</td></tr>
-</tbody></table></div><p class="footnote">精选具有显著差距的同序列案例。相同原始 GT、Sharpa 双手场景与初始运动学，统一评估全段物体表面精度。— 表示该方法的同序列实验尚未完成。</p>
+<div class="gallery-head"><h3 id="peer-results-heading">Representative matched-sequence comparison</h3><span class="counter">04 · Selected cases · Sharpa</span></div>
+<div class="tablebox"><table aria-label="Rodex, Do as I Do and SPIDER: per-sequence accuracy" style="min-width:920px;white-space:nowrap"><thead><tr><th scope="col" rowspan="2">Task</th><th scope="colgroup" colspan="3" style="text-align:center">Rodex</th><th scope="colgroup" colspan="3" style="text-align:center">Do as I Do</th><th scope="colgroup" colspan="3" style="text-align:center">SPIDER</th></tr><tr><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th><th scope="col" style="text-align:right">F-5 ↑</th><th scope="col">F-10 ↑</th><th scope="col">CD ↓</th></tr></thead><tbody>
+<tr><th scope="row">USB insertion into hub <span style="color:var(--muted);font-size:11px;font-weight:400">5a9d8e3c</span></th><td><strong>80.71</strong></td><td><strong>93.79</strong></td><td><strong>0.408</strong></td><td>66.44</td><td>67.09</td><td>24.623</td><td>72.23</td><td>88.56</td><td>1.102</td></tr>
+<tr><th scope="row">Place blue mouse in drawer and close it <span style="color:var(--muted);font-size:11px;font-weight:400">d68290a5</span></th><td><strong>90.05</strong></td><td><strong>94.90</strong></td><td><strong>0.167</strong></td><td>64.10</td><td>71.39</td><td>3.300</td><td>88.95</td><td>93.31</td><td>0.262</td></tr>
+<tr><th scope="row">Remove teapot lid and set it down <span style="color:var(--muted);font-size:11px;font-weight:400">5a0652d1</span></th><td><strong>92.19</strong></td><td><strong>97.27</strong></td><td><strong>0.128</strong></td><td>47.13</td><td>50.83</td><td>21.646</td><td>—</td><td>—</td><td>—</td></tr>
+<tr><th scope="row">Stack donut on bread <span style="color:var(--muted);font-size:11px;font-weight:400">c635c44e</span></th><td><strong>94.79</strong></td><td><strong>99.28</strong></td><td><strong>0.076</strong></td><td>68.15</td><td>75.27</td><td>3.624</td><td>—</td><td>—</td><td>—</td></tr>
+</tbody></table></div><p class="footnote">Selected matched sequences with marked differences. All use identical source GT, Sharpa bimanual scene and initial kinematics, and evaluate full-trajectory object surface accuracy. — indicates an unfinished baseline run.</p>
 </section>
-<div class="gallery-head"><h3>操作演示集</h3><span class="counter" aria-live="polite">17 / 17</span></div>
-<div class="filters" id="filters" aria-label="按任务类型筛选"></div><div id="films" class="gallery"></div>
+<div class="gallery-head"><h3>Manipulation demos</h3><span class="counter" aria-live="polite">17 / 17</span></div>
+<div class="filters" id="filters" aria-label="Filter by task type"></div><div id="films" class="gallery"></div>
 </div></section>
 </main>
-<nav class="page-nav" aria-label="章节导航" aria-hidden="true" inert><a href="#cover" aria-current="page">封面</a><a href="#method">管线</a><a href="#demo" lang="en">Demo</a></nav>
-<dialog id="view-dialog"><div class="dialog-head"><h3>同节点多机位观察</h3><button id="close-dialog">关闭 ×</button></div><div class="subtabs" id="view-tabs"><button>全景</button><button>操作</button><button>特写</button></div><div class="pair"><figure><img id="rgb" alt="原片"><figcaption id="rgb-time"></figcaption></figure><figure><img id="sim" alt="仿真机位"><figcaption id="sim-time"></figcaption></figure></div><div class="thumbnails" id="thumbs"></div></dialog>
+<nav class="page-nav" aria-label="Chapter navigation" aria-hidden="true" inert><a href="#cover" aria-current="page">Showcase</a><a href="#method">Pipeline</a><a href="#demo" lang="en">Demo</a></nav>
+<dialog id="view-dialog"><div class="dialog-head"><h3>Multi-view observation at matched moments</h3><button id="close-dialog">Close ×</button></div><div class="subtabs" id="view-tabs"><button>Wide</button><button>Manipulation</button><button>Close-up</button></div><div class="pair"><figure><img id="rgb" alt="Source"><figcaption id="rgb-time"></figcaption></figure><figure><img id="sim" alt="Simulation view"><figcaption id="sim-time"></figcaption></figure></div><div class="thumbnails" id="thumbs"></div></dialog>
 </body></html>
+
