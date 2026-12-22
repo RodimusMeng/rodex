@@ -1,0 +1,27 @@
+{
+  "schema": "rodex-release-v1",
+  "stages": {
+    "dynamics": {
+      "files": 1230,
+      "manifest": "65f7018d631624ee8efd9ee3ebfc28f683ba4edd2dd90ee99c76ff39729fa7c9",
+      "public_view": "bd4a1aac6457c5cc79c9f4fc2174842f53ce587d434942dcd81b5bee18c92f88",
+      "source_count": 517,
+      "unchanged_bytes": 486
+    },
+    "kinematics": {
+      "files": 1242,
+      "manifest": "10cd1d14749d5bfd89a062b5db65a4f85ef12b449f96027e1a93315973d11f2b",
+      "public_view": "b8f4d9471db59222732c642b7c3b797ea112ca4ccd62255d5226fb82b0f9856e",
+      "source_count": 516,
+      "unchanged_bytes": 488
+    },
+    "prelude": {
+      "files": 1252,
+      "manifest": "bcf6bb800181be12834328f6830eef420b2055f7b2778f8c0397f892acdc7c5c",
+      "public_view": "117de2cc5996f52805e3eaa33d8279fe7b410ee857f21e42e3ecaa8e0db9329d",
+      "source_count": 531,
+      "unchanged_bytes": 499
+    }
+  },
+  "tree": "49a19d6b9b54681087f9af60d116914fcff7a30f9fbed4d1df0266d8496f669d"
+}
