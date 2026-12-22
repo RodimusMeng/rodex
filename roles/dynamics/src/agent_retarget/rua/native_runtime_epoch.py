@@ -1842,6 +1842,25 @@ def _retryable_gateway_transport(round_dir, round_index):
                 return None
             # No delta is ever parsed as a decision. Explicit failure must be
             # final, with no other completion, sealed message or refusal.
+            # The gateway can send one SSE failure instead of a non-2xx
+            # status. Accept only the exact, completely empty reply shape.
+            # No account change, retry scheduling or delta consumption here.
+            if len(events)==1 and isinstance(events[0],dict):
+                empty=events[0].get('response')
+                error=empty.get('error') if isinstance(empty,dict) else None
+                if (error in ({'code':'route_rate_limit_exceeded','message':'Rate limit exceeded'},
+                              {'code':'upstream_timeout','message':'upstream did not respond within 120s'})
+                        and events==[{'type':'response.failed','response':{
+                            'id':'','object':'response','status':'failed','error':error}}]
+                        and binds['requests/'+f]==binds['call.json']
+                        and c.get('substantive_answer_received',False) is False
+                        and c.get('provider_invocation_started') is True
+                        and type(w['events']) is int and type(w['wire_bytes']) is int):
+                    return dict(call_sha256=binds['call.json'],request_uid=r,
+                        request_ledgers_sha256={f:binds['requests/'+f]},
+                        terminal_provider_failure=dict(kind='explicit_provider_failed_retryable',
+                            code=error['code'],proof=dict(evidence_sha256=binds,round=round_index,
+                            request_uid=r)))
             tail=events[-1]
             end=tail['response']
             if (tail['type']!='response.failed' or end.get('status')!='failed'

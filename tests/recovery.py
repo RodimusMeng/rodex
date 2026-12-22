@@ -153,6 +153,70 @@ class Recovery(unittest.TestCase):
         with self.assertRaises(ValueError):
             retained_workbench_guidance(self.session)
 
+    @unittest.skipUnless(stage == "dynamics", "Uses the native operation transport")
+    def test_empty_terminal_receipts_do_not_swallow_outputs(self):
+        from agent_retarget.rua.native_runtime_epoch import empty_tls_receipt
+
+        rd = self.session / "round_001"
+        model = rd / "model"
+        uid = "ad" * 16
+        target = dict(provider="gateway", model="model-current", account_id="gateway_profile")
+        call = dict(
+            round=1, stage="reference.native_operation", provider=target["provider"],
+            model=target["model"], request_target=target, request_uid=uid,
+            provider_invocation_started=True, provider_invocation_committed=True,
+            http_request_started=True, network_dispatch="response_received",
+            status="invalid_response", transport_error="Responses stream reported response.failed",
+        )
+        call["request_target_sha256"] = write_json(model / "dispatch_target.json", target)
+        write_json(model / "dispatch_targets" / (uid + ".json"), target)
+        write_json(model / "ATTACHED_IMAGES.json", [])
+        for filename in ("schema.json", "api_schema.json", "input.json", "prompt.txt"):
+            call[Path(filename).stem + "_sha256"] = write_json(model / filename, {})
+
+        def persist(events):
+            call["transport"] = dict(
+                mode="responses_stream_requested", events=len(events),
+                wire_bytes=len(json.dumps(events).encode()), terminal_completed=False,
+            )
+            call["stream_events_sha256"] = write_json(model / "stream_events.json", events)
+            write_json(model / "error.json", dict(
+                error=call["transport_error"], raw_response={"incomplete_stream_events": events},
+            ))
+            write_json(model / "call.json", call)
+            write_json(model / "requests" / (uid + ".json"), call)
+
+        for code, message in (
+            ("route_rate_limit_exceeded", "Rate limit exceeded"),
+            ("upstream_timeout", "upstream did not respond within 120s"),
+        ):
+            with self.subTest(code=code):
+                end = dict(id="", object="response", status="failed",
+                           error=dict(code=code, message=message))
+                event = {"type": "response.failed", "response": end}
+                persist([event])
+                receipt = empty_tls_receipt(rd, 1)
+                self.assertEqual(receipt["request_uid"], uid)
+                self.assertEqual(receipt["terminal_provider_failure"]["code"], code)
+                self.assertIsNone(empty_tls_receipt(rd, 2))
+                for patch_data in (
+                    {"status": "completed"}, {"usage": {}}, {"id": "response"},
+                    {"error": {"code": "invalid_prompt", "message": "Request blocked."}},
+                    {"output": [{"type": "message"}]},
+                ):
+                    persist([dict(event, response={**end, **patch_data})])
+                    self.assertIsNone(empty_tls_receipt(rd, 1))
+                persist([{"type": "response.output_text.delta", "delta": "partial"}, event])
+                self.assertIsNone(empty_tls_receipt(rd, 1))
+                persist([event])
+                with (model / "requests" / (uid + ".json")).open("a") as ledger:
+                    ledger.write(" ")
+                self.assertIsNone(empty_tls_receipt(rd, 1))
+                persist([event])
+                (rd / "program").mkdir()
+                self.assertIsNone(empty_tls_receipt(rd, 1))
+                (rd / "program").rmdir()
+
     def test_role(self):
         self.assertEqual(library_policy.spec()["max_tags"], 24)
         for component in components[stage] + ("case_workbench", "session", "library_index", "library_jobs"):
