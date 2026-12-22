@@ -1,0 +1,10 @@
+.venv/
+build/
+__pycache__/
+*.pyc
+*.so
+*.npz
+*.npy
+*.mjb
+*.log
+.env*

@@ -1,0 +1,799 @@
+"""Discover and execute reusable operation checks from active stage tools."""
+from functools import cache, lru_cache
+from inspect import signature
+from json import loads
+from pathlib import Path
+import re
+
+from .program import Tool, ToolFeedbackError
+
+
+LIBRARY = Path(__file__).resolve().parents[3] / 'library'
+
+@cache
+def upstream_workbench_catalog():
+    path = LIBRARY/'upstream_workbench/CATALOG.json'
+    return loads(path.read_bytes()) if path.is_file() else {}
+
+
+@lru_cache(maxsize=8)
+def _saved_case_skill_records(path, stamp):
+    return loads(path.read_bytes())
+
+
+def case_skill_shortcuts(path, *, runnable, limit=4):
+    """Tiny metadata from the owner's existing journal, never a new task or log."""
+    from agent_retarget.common import _file_identity
+    try:
+        stamp = _file_identity(path)
+        records = _saved_case_skill_records(path, stamp)
+        if _file_identity(path) != stamp or not isinstance(records, dict):
+            return []
+    except (OSError, ValueError):
+        return []
+    candidates = []
+    for name, versions in reversed(list(records.items())):
+        if not isinstance(versions,list) or not versions or not isinstance(versions[-1],dict):
+            continue
+        selected = versions[-1]
+        args = dict(name=name, version=selected.get('version'))
+        row = dict(interpretation='owner-authored, applicability still decided by you',
+                   read=dict(tool='read_case_skill', arguments=args),
+                   tools=selected.get('tool_names', [])[:8])
+        if applicability := selected.get('applicability'):
+            row['when'] = applicability[:200]
+        if runnable and isinstance(selected.get('command'),dict):
+            row['run_with_current_mounts'] = dict(tool='run_case_skill',
+                arguments_to_complete=args, needs=['input_handles','reason'])
+        candidates.append(row)
+        if len(candidates)==limit:
+            break
+    return candidates
+
+
+@lru_cache(maxsize=32)
+def skill_document(path):
+    # Runtime files are frozen by release. No body or executable is loaded
+    # during metadata enumeration.
+    return path.read_text()
+
+
+METHOD_PROBLEMS = {
+    'approach': 'approach approach-side entry timing precontact 入场 接近 时序 源帧',
+    'grasp-and-clearance': 'grasp pinch opposition finger reach clearance collision 夹持 对夹 净空 碰撞 可达',
+    'load-and-support': 'load support force moment wrench weight carry friction transfer 承托 受力 力矩 摩擦 失托 掉落',
+    'function-and-direction': 'function direction insert hinge axis open close 分切 插拔 插入 机构 铰链 开盖 卡住 方向',
+    'surface-and-tool-interactions': 'tool spoon knife material surface 邻件 工具 表面 刀 勺',
+    'contact-observation': 'image photo camera occlusion rgb view multiscale rax 2/4/5 仿真图 遮挡 拍照 重拍 视频 对照',
+    'current-version-review': 'replay version regression compare evidence 验收 回放 复验',
+    'installed:review-native-transition': 'slip palm drift loss unload grip touchdown 掌内 滑移 滑脱 失托 漂移',
+    'control-rehearsal': 'preflight rehearsal screen prospective command feasibility 预演 预检 净空 推演',
+    'source-support-execution': 'gt source checkpoints windows rax 原片 节点 同源 短窗 检查点',
+}
+
+def problem_words(text):
+    words=set(re.findall(r'[a-z0-9]+|[\u3400-\u9fff]+',text.casefold()))
+    return words
+
+def find_operation_methods(query, entries):
+    from .operation_workspace import topic_match
+    words=problem_words(query)
+    hits=[]
+    for order,row in enumerate(entries):
+        tags=problem_words(METHOD_PROBLEMS.get(row['name'],''))
+        surface=problem_words(row['name']+' '+str(row.get('when') or ''))
+        def score(terms):
+            return sum(any(word==term or (word and term and
+                       '\u3400'<=word[0]<='\u9fff' and (word in term or term in word))
+                       for term in terms) for word in words)
+        rank=4*score(tags)+score(surface)+topic_match(query,row["name"])
+        if rank:
+            candidate=dict(row, read=dict(name=row['name']))
+            hits.append((-rank,order,candidate))
+    return [row for _,__,row in sorted(hits)[:5]]
+
+def read_upstream_method(name, start_line, names):
+    repository, _, key = name.removeprefix('upstream:').partition('/')
+    catalog = upstream_workbench_catalog()
+    if repository not in catalog:
+        raise ToolFeedbackError(f'Choose an upstream reference: {list(catalog)}.')
+    entry = catalog[repository]
+    tools = [tool for tool in entry['tools'] if tool in names]
+    result = dict(name=name, source_repository=entry['repo'], revision=entry['revision'],
+                  license=entry['license'], project_tools=tools, project_example=entry['example'],
+                  scope='Original upstream reference. Follow the current role and tool contracts. '
+                        'Hardware or project-specific dependencies need an adapter before execution.')
+    if not key:
+        result['methods'] = [dict(name=f'upstream:{repository}/{method}', summary=info['summary'])
+                             for method,info in entry['methods'].items()]
+        result['source_files'] = ['/project/library/upstream_workbench/'+repository+'/'+path
+                                  for path in entry['source']]
+        return result
+    if key not in entry['methods']:
+        raise ToolFeedbackError(f'Use read_operation_method(name="upstream:{repository}") for its exact method names.')
+    file = entry['methods'][key]['file']
+    relative = Path('library/upstream_workbench')/repository/file
+    lines = (LIBRARY.parent/relative).read_text().splitlines()
+    end = min(start_line - 1 + 60, len(lines))
+    return dict(result, path=str(Path('/project')/relative),
+                guidance='\n'.join(lines[start_line-1:end]), start_line=start_line,
+                next_line=end+1 if end<len(lines) else None)
+
+
+METHODS = {
+    'audit_source_guided_approach': ('source_guided_revision', 'audit_approach'),
+    'audit_prefix_transition': ('event_evidence', 'audit_prefix_transition'),
+    'validate_source_grasp_intent': ('relation_contract', 'validate'),
+    'check_source_grasp_features': ('relation_contract', 'check_features'),
+    'staged_grasp_mapping': ('contact_cycle', 'staged_grasp_mapping'),
+    'required_wrench': ('contact_cycle', 'required_wrench'),
+    'friction_wrench_feasibility': ('contact_cycle', 'friction_wrench_feasibility'),
+    'measure_directed_function': ('source_guided_revision', 'measure_directed_function'),
+    'measure_held_axis_turn': ('.operation_geometry', 'measure_held_axis_turn'),
+    'review_cycle': ('contact_cycle', 'review_cycle'),
+}
+FAMILIES = {
+    'approach': (
+        'observe-episode-semantics',
+        'Use when the initial pose, approach side, speed or transition into grasp needs checking against RGB.',
+        ('audit_source_guided_approach', 'audit_prefix_transition'),
+        ('inspect_original_motion_guidance', 'inspect_operation_path'),
+    ),
+    'grasp-and-clearance': (
+        'reason-contact-grasp-families',
+        'Use when RGB shows entry through an opening, a wrap, opposition or grasp of a specific part. '
+        'Check which surfaces participate and whether the path can reach them.',
+        ('check_source_grasp_features', 'validate_source_grasp_intent', 'staged_grasp_mapping'),
+        ('read_source_hand_state','inspect_native_hand_model', 'inspect_operation_trial_model', 'inspect_operation_path', 'request_operation_contact_images',
+         'assess_operation_contact_images', 'inspect_operation_execution'),
+    ),
+    'load-and-support': (
+        'reason-support-transfer-and-carry',
+        'Use for a support transition, carry or unexpected slip. Check force, moment and which contacts can bear them.',
+        ('required_wrench', 'friction_wrench_feasibility'),
+        ('inspect_operation_environment', 'inspect_operation_load', 'inspect_operation_material',
+         'request_operation_contact_images', 'assess_operation_contact_images',
+         'inspect_operation_execution', 'inspect_object_operation_response', 'compare_object_operation_response', 'compare_operation_execution'),
+    ),
+    'function-and-direction': (
+        'reason-turning-and-articulations',
+        'Use when the object or a part must move relative to another part or hold a working direction.',
+        ('measure_directed_function', 'measure_held_axis_turn'),
+        ('inspect_operation_load', 'inspect_operation_execution', 'inspect_object_operation_response'),
+    ),
+    'surface-and-tool-interactions': (
+        'reason-surface-and-tool-interactions',
+        'Use to distinguish tool support and release from a part moving near another independently held object.',
+        (),
+        ('inspect_operation_environment', 'inspect_operation_material', 'inspect_operation_path', 'read_operation_trial_contacts',
+         'inspect_operation_execution', 'inspect_object_operation_response'),
+    ),
+    'contact-observation': (
+        'plan-contact-observation',
+        'Use when the same mismatch could come from hand topology, support or approach: inspect a 3×5 simulation batch alongside source RGB, GT and load. For one hidden side, use opposing sides.',
+        (),
+        ('request_operation_contact_images','assess_operation_contact_images',
+         'inspect_registered_source_view','inspect_source_operation_frames','read_source_hand_state',
+         'read_operation_control_probe','read_operation_node_window','read_case_file',
+         'inspect_operation_material','inspect_operation_path','inspect_operation_load'),
+    ),
+    'functional-face-contact': (
+        'review-functional-face-contact',
+        "Use when a named object's functional face is touched, pressed, pushed or withdrawn from.",
+        (),
+        ('inspect_operation_environment', 'inspect_operation_load', 'inspect_operation_execution',
+         'read_operation_trial_contacts', 'inspect_registered_source_view'),
+    ),
+    'current-version-review': (
+        'inspect-and-repair-held-contact',
+        'Use when views are missing or after a revision. Compare predicted effects with current-version evidence and replay.',
+        ('review_cycle',),
+        ('inspect_comparison', 'inspect_execution_contacts', 'inspect_operation_execution',
+         'inspect_baseline_operation_execution', 'compare_operation_execution',
+         'prepare_operation_trial', 'run_operation_trial', 'read_operation_trial_contacts',
+         'read_operation_trial_review', 'record_operation_source_assessment', 'inspect_operation_episode', 'inspect_registered_source_view',
+         'record_objective_decision'),
+    ),
+}
+@cache
+def historical_catalog():
+    return loads((LIBRARY/'retarget_methods/CATALOG.json').read_bytes())
+
+
+def historical_code(family):
+    paths = historical_catalog()['families'].get(family, {}).get('code', ())
+    return [dict(path=str(Path('/project/library')/path),
+                 inspect_argv=['sed','-n','1,120p',str(Path('/project/library')/path)])
+            for path in paths]
+
+
+def historical_procedures(tool_names):
+    """Alias historical names to existing calls and preserve distinct evidence contracts."""
+    result = []
+    for name, entry in historical_catalog()['procedures'].items():
+        row = dict(name=name, when=entry['when'], family=entry['family'],
+                   lineage_variants=entry['lineage_variants'])
+        if archive := entry['archive_path']:
+            row['source'] = str(Path('/project/library')/archive)
+        if (operation := entry.get('calculation')) and 'compute_contact_repair' in tool_names:
+            row['call'] = dict(name='compute_contact_repair', operation=operation,
+                               argument_signature=str(signature(_function(operation))))
+        elif 'tools' in entry:
+            row['current_tools'] = [tool for tool in entry['tools'] if tool in tool_names]
+        result.append(row)
+    return result
+
+
+BOUND_GUIDANCE = {
+    'grasp-and-clearance': ('inspect_operation_path', 'coordinate-native-contact'),
+    'load-and-support': ('inspect_operation_load', 'analyze-object-load'),
+    'current-version-review': ('inspect_operation_execution', 'recheck-operation-effects'),
+}
+OBJECT_ACTION_METHOD = 'object-action'
+OBJECT_ACTION_SKILL = 'solve-object-action'
+OBJECT_ACTION_TOOLS = (
+    'current_operation_trial', 'read_source_operation', 'read_source_hand_state',
+    'read_source_object_gt', 'inspect_source_operation_frames', 'read_operation_node_window',
+    'inspect_operation_environment',
+    'inspect_operation_load', 'compute_contact_repair', 'inspect_registered_source_view',
+    'request_operation_contact_images', 'assess_operation_contact_images',
+    'inspect_object_operation_response', 'inspect_operation_trial_model', 'inspect_operation_material',
+    'inspect_operation_path', 'read_operation_control_probe', 'probe_operation_control_window',
+    'prepare_operation_trial', 'extend_operation_preflight', 'run_operation_draft_diagnostic', 'run_operation_trial',
+    'select_operation_trial_parent',
+    'read_operation_trial_contacts', 'read_operation_trial_review', 'inspect_operation_episode',
+    'record_operation_source_assessment',
+)
+
+
+def object_action_guidance():
+    """Load the entry skill for the native role's fixed instructions."""
+    text = (LIBRARY/'skills'/OBJECT_ACTION_SKILL/'SKILL.md').read_text()
+    _, _, rest = text.partition('---\n')
+    _, end, body = rest.partition('\n---\n')
+    if not end or not body.strip():
+        raise ToolFeedbackError('Missing the released native object-action skill instructions')
+    return body.strip()
+
+
+PRELUDE_METHODS = {
+    'source-semantics': ('analyze-prelude-semantics', 'Use at source intake or when an action phase, initial motion, support or intended effect is unclear.',
+                         ('inspect_source_operation_frames', 'read_source_operation', 'read_source_hand_state', 'inspect_frames')),
+    'depth': ('build-calibrated-rgbd', 'Use to inspect or repair registered depth at a source event, such as a depth jump while the RGB contour stays continuous.',
+              ('screen_prelude_depth', 'inspect_source_operation_depth', 'inspect_prelude_depth_regions',
+               'inspect_prelude_depth_relation', 'approve_prelude_depth')),
+    'scene-and-assets': ('prepare-rua1-source', 'Use to read the scene layout, fit and select supports after seeing their projections, or generate a needed entity.',
+                         ('read_source_scene_work_order', 'record_prelude_scene', 'fit_prelude_support', 'prepare_prelude_asset_brief',
+                          'inspect_rectified_rgb', 'fit_rgb_support', 'select_prelude_support',
+                          'generate_prelude_asset', 'use_prelude_generated_asset',
+                          'start_prelude_asset_generation', 'poll_prelude_asset_generation')),
+    'tracking': ('prepare-rua1-source', 'Use for initial tracking, loss after occlusion, incorrect object orientation, unreliable depth or missing hand estimates. Check same-frame projections and recovery seams.',
+                 ('segment_object', 'estimate_hands', 'track_object', 'inspect_prelude_estimates',
+                  'inspect_prelude_track_coverage', 'prepare_rgb_object_window', 'inspect_object_pose_frames', 'inspect_rgb_pose_asset',
+                  'fit_rgb_object_trajectory', 'repair_object_window', 'measure_prelude_event_motion')),
+    'asset-fidelity': ('review-prelude-asset-fidelity', 'Use to confirm a compiled asset matches meaningful source silhouettes, size, color and function.',
+                       ('sample_prelude_materials','inspect_prelude_checkpoint','inspect_prelude_asset_view')),
+    'scene-assembly': ('review-prelude-scene-assembly', 'Use to check regular silhouettes, joined parts, supports and initial layouts in the selected compiled scene.',
+                       ('inspect_prelude_checkpoint','sample_prelude_materials','fit_rectangular_working_support','fit_round_working_support')),
+    'coarse-fidelity': ('review-prelude-coarse-trajectory', 'Use to verify coarse action and initial, relative, and terminal poses on the original source clock.',
+                        ('inspect_prelude_checkpoint','inspect_prelude_estimates','measure_prelude_event_motion')),
+    'prelude-checkpoint': ('complete-prelude-checkpoint', 'Use to record all four current-version checks and prepare the ordinary handoff.',
+                           ('record_prelude_checkpoint',)),
+    'handoff': ('prepare-rua1-source', 'Use when scene and whole-source hand/object estimates have current projection reviews. Publish original-clock inputs and outstanding issues.',
+                ('assemble_prelude_handoff',)),
+}
+
+
+def workbench_tool_groups(tool_names):
+    names = set(tool_names)
+    groups = {
+        'source': ('read_source_operation', 'read_source_hand_state', 'inspect_source_operation_frames',
+                   'inspect_original_motion_guidance', 'read_source_scene_work_order'),
+        'observation': ('request_operation_contact_images','assess_operation_contact_images',
+                        'inspect_registered_source_view','observe_case_artifact'),
+        'object_physics': ('inspect_operation_environment','inspect_operation_load','inspect_operation_material',
+                           'inspect_operation_path','inspect_object_operation_response',
+                           'read_operation_trial_contacts','compute_contact_repair'),
+        'control_and_replay': ('inspect_operation_episode','current_operation_trial','prepare_operation_trial',
+                               'probe_operation_control_window','stage_operation_control_probe',
+                               'run_operation_draft_diagnostic','run_operation_trial','record_operation_source_assessment'),
+        'case_programs': ('write_case_file','run_case_command','poll_case_command','read_case_file',
+                          'write_case_skill','run_case_skill'),
+    }
+    return {group:[name for name in choices if name in names]
+            for group,choices in groups.items() if names.intersection(choices)}
+
+
+def _object(**properties):
+    return dict(type='object', properties=properties, required=list(properties), additionalProperties=False)
+
+
+def _function(operation):
+    from .contact_iteration import _method
+
+    module, name = METHODS[operation]
+    if module.startswith('.'):
+        from importlib import import_module
+        return getattr(import_module(module, __package__), name)
+    return getattr(_method(module), name)
+
+
+def _compute(operation, arguments):
+    from .contact_iteration import _plain
+
+    try:
+        fn = _function(operation)
+        params = signature(fn)
+        try:
+            params.bind(**arguments)
+        except TypeError as exc:
+            raise ValueError(f'arguments must match {params}. {exc}') from exc
+        result = fn(**arguments)
+        return dict(value=_plain(result), accepted=False)
+    except (KeyError, ValueError, TypeError, ArithmeticError, ImportError) as exc:
+        raise ToolFeedbackError(f'{operation}: {exc}') from exc
+
+
+def calculation_tool():
+    return Tool('compute_contact_repair',
+        'Run a reusable numerical operation on the current evidence. Read read_operation_method for its '
+        'argument list and applicability. Results are measurements or proposals.',
+        _compute, _object(operation=dict(enum=list(METHODS)), arguments=dict(type='object')), dict(type='object'))
+
+
+def catalog_tool(tool_names, *, stage_skills=None, case_workbench=False, project_methods=False, workbench=None, task_experiences=False):
+    """List only methods with a calculation or evidence route in this session."""
+    names = set(tool_names)
+    native_trial = {'prepare_operation_trial', 'run_operation_trial', 'read_operation_trial_contacts'} <= names
+    families = {}
+    for key, (skill, condition, operations, evidence_tools) in FAMILIES.items():
+        calculations = operations if 'compute_contact_repair' in names else ()
+        available = [name for name in evidence_tools if name in names]
+        if available or calculations:
+            tool_name, detailed = BOUND_GUIDANCE.get(key, (None, skill))
+            if tool_name in names and (LIBRARY/'skills'/detailed/'SKILL.md').is_file():
+                skill = detailed
+            families[key] = (skill, condition, calculations, available)
+    for skill, condition in (stage_skills or {}).items():
+        source_tools = ('inspect_original_detail', 'inspect_source_operation_frames', 'inspect_frames',
+                        'reference_checkpoint_inventory', 'inspect_reference_event', 'record_reference_observation')
+        if skill == 'review-functional-face-contact':
+            source_tools = ('inspect_operation_environment', 'inspect_operation_load', 'inspect_operation_execution',
+                            'read_operation_trial_contacts', 'inspect_registered_source_view')
+        available = [tool for tool in source_tools if tool in names] if skill in (
+            'ground-reference-events', 'review-functional-face-contact') else []
+        families[skill] = (skill, condition, (), available)
+    if native_trial:
+        available = [name for name in OBJECT_ACTION_TOOLS if name in names]
+        if case_workbench:
+            available.extend(('read_case_workbench_method', 'inspect_case_workspace'))
+        families[OBJECT_ACTION_METHOD] = (
+            OBJECT_ACTION_SKILL, 'Start here for a native dynamics repair using object goals and MuJoCo evidence.',
+            (), available,
+        )
+    if case_workbench:
+        families['case-workbench'] = (
+            'operate-case-workbench',
+            'Use when a current task needs a local numerical experiment or check the stage tools do not expose.',
+            (),
+            ['read_case_workbench_method', 'inspect_case_workspace'],
+        )
+    documents = {skill:LIBRARY/'skills'/skill/'SKILL.md'
+                 for skill,_,_,_ in families.values()}
+    if native_trial:
+        documents['recheck-operation-effects']=LIBRARY/'skills/recheck-operation-effects/SKILL.md'
+        documents['source-support-execution'] = LIBRARY/'skills'/OBJECT_ACTION_SKILL/'references/execution.md'
+        families['source-support-execution'] = (
+            'source-support-execution',
+            'Use to compare source contact topology, actual object support and a coordinated control test.',
+            (), families[OBJECT_ACTION_METHOD][3],
+        )
+
+    if 'rehearse_operation_control_window' in names:
+        families['control-rehearsal'] = (
+            OBJECT_ACTION_SKILL, 'Screen a proposed edit on compiled FK and exact native controls before real short-window physics.',
+            (), [name for name in ('rehearse_operation_control_window','read_source_object_gt','read_source_hand_state',
+                'inspect_operation_load','inspect_operation_trial_model','probe_operation_control_window') if name in names])
+    def read_operation_method(name=None, start_line=1):
+        if task_experiences and isinstance(name,str) and name.startswith(('task-find:','task-tag:','task-tags','task-case:','task-guide:','task-code:')):
+            from .task_experience import read,_method_card,initial_shelf
+            bench=workbench() if workbench else None
+            try:
+                if name.startswith('task-find:'):
+                    query=name.removeprefix('task-find:')
+                    result=read(name)
+                    result['ready_reuse']=initial_shelf({'task':query,'method_focus':query},workbench=bench)
+                    return result
+                result=read(name,start=start_line)
+                if name.startswith('task-tag:') and bench is not None:
+                    from .task_experience import ready_methods
+                    page=result['matches']
+                    result['current_methods']=ready_methods('',bench,linked_only=True,search_results={
+                        'active_guides':[m for m in page if m['kind']=='guide'],
+                        'similar_cases':[m for m in page if m.get('actionable_experience')]})
+                record=result.get('record',{})
+                selected=record.get('guide',{}).get('preferred_methods',[]) if record.get('kind')=='guide' else [
+                    v['name'] if isinstance(v,dict) else v for v in record.get('skills',[])]
+                selected=[v for v in selected if isinstance(v,str) and v.startswith('workbench:')]
+                if selected:result['current_preferred_method']=_method_card(selected[0],bench)
+                return result
+            except ValueError as error:raise ToolFeedbackError(str(error)) from error
+        from .workbench_learning import promotion_methods, _describe_project_skill
+        details = isinstance(name,str) and name.startswith('details:')
+        if details:name=name.removeprefix('details:')
+
+        if name in METHODS and 'compute_contact_repair' in names:
+            fn = _function(name)
+            family = next(k for k, data in FAMILIES.items() if name in data[2])
+            return dict(name=name, family=family, when=FAMILIES[family][1],
+                        calculations=[dict(operation=name, arguments=str(signature(fn)),
+                                           description=fn.__doc__)])
+        browsing = name is None or name.startswith('find:')
+        learned = promotion_methods(exact=None if browsing else name) if project_methods else {}
+        bench = workbench() if workbench else None
+        installed = {'installed:'+row['name']:row for row in bench.installed_methods()} if bench else {}
+        saved = bench.root.parent/'CASE_SKILLS.json' if bench else None
+        from json import loads
+        case = loads(saved.read_text()) if saved is not None and saved.is_file() else {}
+        if browsing:
+            duplicate_names = {skill for family, (skill, _, _, _) in FAMILIES.items()
+                               if family in families and skill != family}
+            entries = ([dict(name=key, when=entry[1], evidence_tools=entry[3])
+                                 for key, entry in families.items() if key not in duplicate_names]
+                        + [dict(name=key, when=(
+                               'Read real-control draft object motion, first hand unload, supporting groups '
+                               'or palm slip for the current or retained version.'
+                               if key=='installed:review-native-transition' else row['when']),
+                               next_tool='read_operation_method', arguments=dict(name=key))
+                           for key,row in installed.items()]
+                        + [dict(name='case:'+key, when=versions[-1].get('applicability'),
+                                has_executable='command' in versions[-1]) for key,versions in case.items() if versions]
+                        + [dict(name=key, when=row['applicability']) for key, (_,row) in learned.items()]
+                        + [dict(name='upstream:'+key, when=row['example'])
+                           for key,row in upstream_workbench_catalog().items() if bench]
+                        + ([dict(name='historical-method-archive', when='Browse the original calculation and repair archives.')]
+                           if bench else []))
+            if name is None:
+                return dict(methods=entries, find='Pass name="find:<your physical or source evidence question>".')
+            if bench:
+                entries.extend(historical_procedures(names))
+            question=name.removeprefix('find:').strip()
+            from .operation_workspace import topic_card
+            matches=find_operation_methods(question,entries)
+            for match in matches:
+                if card := topic_card(match['name'], names | ({'run_case_skill'} if bench else set())):
+                    match['workbench'] = card
+                if match['name']=='installed:review-native-transition' and bench:
+                    inputs=bench.inputs()
+                    ready = {scope: inv for scope in ('current','retained')
+                             if (inv := bench.draft_grip(scope, inputs=inputs))}
+                    if ready:
+                        selected=ready.get('current') or ready['retained']
+                        match['evidence_scope']=selected['evidence_scope']
+                        match['next_call']={'tool':'read_operation_method','arguments':{'name':match['name']}}
+                        match['use']='Open the short executable card before writing or mounting a script.'
+            response=dict(query=question,matches=matches,next='Use or adapt an applicable current callable; open details on demand.')
+            if task_experiences:
+                from .task_experience import initial_shelf
+                response['task_methods']=initial_shelf({'task':question,'method_focus':question},workbench=bench,
+                                                       _entries=learned if project_methods else None)
+            return response
+        if name.startswith('upstream:') and bench:
+            return read_upstream_method(name, start_line, names)
+        if name == 'historical-method-archive' and bench:
+            archive = historical_catalog()
+            return dict(name=name, catalog='/project/library/retarget_methods/CATALOG.json',
+                        repositories=archive['archived_repositories'], collections=archive['collections'],
+                        applicable_families=list(archive['families']),
+                        retained_procedures=historical_procedures(names),
+                        next='Choose the existing callable method using the current object, source phase, candidate and clock.')
+        if bench and name in historical_catalog()['procedures']:
+            return next(row for row in historical_procedures(names) if row['name']==name)
+        if name in installed:
+            row = installed[name]
+            if name == 'installed:review-native-transition' and not details and start_line==1:
+                inputs=bench.inputs()
+                response={'name':name,'when':row['when'],
+                    'details':{'tool':'read_operation_method','arguments':{'name':'details:'+name}},
+                    'readback':'Poll the exact returned job, then read report.json. Existing archive only; no new physics.',
+                    'fallback':'Use details or the workbench to adapt the released code only if this invocation cannot answer your current question.'}
+                for mode, func, missing in (
+                    ('palm_relative_slip',lambda scope:bench.draft_grip(scope,inputs=inputs),
+                     ['request.object_id','request.window_s']),
+                    ('object_motion_and_load',lambda scope:bench.draft_response(scope,inputs),
+                     ['request.queries OR (tool phase_id + request.object_id and request.window_s)'])):
+                    primary=func('current') or func('retained')
+                    if primary:
+                        response[mode]=dict(call=primary['call'], fill_only=missing, valid_objects=primary['object_ids'],
+                            source_clock_seconds=True, requirement='Use this scope only if it is the candidate you intend to examine.')
+                if 'read_operation_control_probe' in names:
+                    from .operation_control_probe_view import probe_actions
+                    windows=[]
+                    for handle,(path, seal) in inputs.items():
+                        if not handle.startswith('control_witness_'):
+                            continue
+                        import json
+                        witness=json.loads(path.read_bytes())
+                        windows.append(dict(evidence={k:witness[k] for k in (
+                            'preflight_id','probe_id','phase_id','object_id','window_s')},
+                            calls=probe_actions(witness,bool(witness.get('changed_channels')))))
+                        if len(windows)==2:break
+                    if windows:response['measured_windows']=windows
+                if not any(key in response for key in ('measured_windows','palm_relative_slip','object_motion_and_load')):
+                    response['unavailable']='No matching saved window or draft on the current candidate. For another retained probe use its exact receipt; for full replay use inspect_operation_episode.'
+                return response
+            path = LIBRARY.parent / Path(row['invocation']).relative_to('/project')
+            lines = path.read_text().splitlines()
+            end = min(start_line-1+60,len(lines))
+            draft_invocations = {}
+            if name == 'installed:review-native-transition':
+                inputs = bench.inputs()
+                for scope in ('current', 'retained'):
+                    if invocation := bench.draft_grip(scope, inputs=inputs):
+                        draft_invocations[scope+'_draft_grip'] = invocation
+                    if invocation := bench.draft_response(scope, inputs):
+                        draft_invocations[scope+'_draft_response'] = invocation
+            return dict(row,name=name, guidance='\n'.join(lines[start_line-1:end]), start_line=start_line,
+                        **draft_invocations,
+                        next_line=end+1 if end<len(lines) else None,
+                        invocation_tool=dict(name='run_case_skill',
+                            arguments=dict(name=name,request='Invocation JSON from this method',
+                                           input_handles='Current case handles',reason='Current diagnostic question')))
+        if name.startswith('case:') and (versions := case.get(name.removeprefix('case:'))):
+            row = versions[-1]
+            return dict(name=name, case_skill=name.removeprefix('case:'), **row,
+                        next_tool='run_case_skill' if 'command' in row else 'read_case_skill')
+        if name in learned:
+            row=_describe_project_skill(name, start_line, learned[name])
+            if task_experiences and bench is not None and start_line==1:
+                try:
+                    card=project_invocation_card(row,bench.inputs())
+                    if card:row=dict(row,invocation=card)
+                except (OSError,ValueError,KeyError,TypeError,RuntimeError):pass
+            return row
+        if name not in families:
+            aliases = [key for key, entry in families.items()
+                       if (entry[0] == name or FAMILIES.get(key, (None,))[0] == name
+                           or BOUND_GUIDANCE.get(key, (None, None))[1] == name)]
+            if len(aliases) != 1:
+                available = aliases or list(families)
+                raise ToolFeedbackError(f'Choose a callable method for {name!r}: ' + ', '.join(available) +
+                                        '. Omit name to see when each method applies.')
+            name = aliases[0]
+        skill, condition, calculations, available = families[name]
+        native_review = name == 'current-version-review' and native_trial
+        if native_review:
+            skill = 'recheck-operation-effects'
+        text = skill_document(documents[skill])
+        if native_review:
+            _, heading, body = text.partition('\n## 原生调试工具\n')
+            if not heading:
+                raise ToolFeedbackError('The native trial guidance section is missing from this runtime')
+            text = body.strip()
+        lines = text.splitlines()
+        end = min(start_line-1+60,len(lines))
+        guidance = '\n'.join(lines[start_line-1:end])
+        result = dict(name=name, skill=skill, when=condition, guidance=guidance, evidence_tools=available,
+                      start_line=start_line, next_line=end+1 if end<len(lines) else None,
+                      calculations=[dict(operation=key, arguments=str(signature(_function(key))),
+                                         description=_function(key).__doc__) for key in calculations])
+        if bench and (family := historical_catalog()['families'].get(name)):
+            result['original_code'] = historical_code(name)
+            result['historical_methods'] = [row for row in historical_procedures(names)
+                                            if row['family'] == name and
+                                            (row.get('call') or row.get('current_tools'))]
+            result['installed_methods'] = [key for method in family['installed']
+                                           if (key := 'installed:'+method) in installed]
+        if name == 'grasp-and-clearance':
+            result['opening_guidance'] = (
+                'When original frames support passage through an opening, use the current object frame and actual '
+                'anatomical segment to check crossing and clearance on the approach. Verify surrounding links and palm '
+                'along the path, then check opposition, support transfer and orientation in replay. '
+                'For a grasp on the exterior or around the body, inspect that relationship and its clearance instead.')
+        if name == 'load-and-support' and 'inspect_operation_load' in available:
+            result['compiled_input_route'] = dict(
+                name='inspect_operation_load',
+                query=dict(event_id='Source phase ID',object_id='Current compiled object ID',
+                           time_s='Source time in seconds'),
+                implements=('Existing required-wrench and friction/contact-capacity methods on the active compiled '
+                            'model and reference clock. Check the executed short window separately.'))
+        if name == 'contact-observation' and native_trial:
+            result['invocation'] = dict(name='request_operation_contact_images',
+                query=dict(event_id='Source phase ID', objective_id='A meaningful hand, material and support question',
+                           view_mode='multiscale', execution_source=dict(kind='draft or independent_replay',
+                           preflight_id='ID from the already-run result'),
+                           groups=[dict(name=g, time_s='Source time', target_geometries='Current compiled names',
+                                        camera_search='Optional azimuths, elevations, focus or distance')
+                                   for g in ('context','manipulation','contact_detail')]))
+            result['next'] = ('Read comparison_source for original RGB indices and the matched motion workbench handle. '
+                              'Assess the received images for distinct facts and request only deficient scales or views. '
+                              'Use load-and-support to test a visually plausible support and installed:review-native-transition to measure slip relative to the palm. '
+                              'Replace just the insufficient observation or adapt the supporting code in the workbench.')
+        if name == OBJECT_ACTION_METHOD:
+            related = ('load-and-support', 'grasp-and-clearance', 'function-and-direction', 'contact-observation',
+                       'surface-and-tool-interactions', 'current-version-review', 'case-workbench',
+                       'source-support-execution')
+            result['related_methods'] = [key for key in related if key in families]
+            result['start_by_problem'] = [
+                dict(problem=problem,tool=tool,method=method)
+                for problem,tool,method in (
+                  ('will proposed wrist/finger controls reach the intended surface','rehearse_operation_control_window','control-rehearsal'),
+                  ('where force or torque is missing','inspect_operation_load','load-and-support'),
+                  ('contact surface or access is uncertain','inspect_operation_path','grasp-and-clearance'),
+                  ('same-window object and hand target','read_source_object_gt','source-support-execution'),
+                  ('slip in a retained draft','run_case_skill','installed:review-native-transition'),
+                  ('same-clock RGB or another camera angle','request_operation_contact_images','contact-observation'))
+                if tool in names or (tool == 'run_case_skill' and case_workbench and workbench is not None)]
+        if name == 'source-support-execution':
+            result.update(skill=OBJECT_ACTION_SKILL, resource='references/execution.md')
+        if name == 'case-workbench':
+            result['next_tool'] = 'read_case_workbench_method'
+        return result
+
+    arguments = _object(name=dict(type=['string','null'], minLength=1), start_line=dict(type='integer',minimum=1))
+    arguments['required'] = []
+    return Tool('read_operation_method',
+        'Find reusable methods by the current source interaction and observed problem. Omit the name for the '
+        'available catalog. A matching installed method opens at its executable card; use details:<name> '
+        'for the full guide or raw script only when needed.'
+        + (' Use task-find:<question>, task-tags:<facet>, or task-tag:<facet>:<value>. Join exact tag filters with |. Use exact task-case/task-guide/task-code IDs to open evidence.' if task_experiences else ''),
+        read_operation_method, arguments, dict(type='object'))
+
+
+def prelude_catalog(tool_names, policy, preparation):
+    """Discover the real tools for the current preparation task."""
+    available = set(tool_names)
+    methods = {
+        name: (skill, condition, [tool for tool in tools if tool in available])
+        for name, (skill, condition, tools) in PRELUDE_METHODS.items()
+        if available.intersection(tools)
+        and (name not in {'asset-fidelity','scene-assembly','coarse-fidelity','prelude-checkpoint'}
+             or 'record_prelude_checkpoint' in available)
+    }
+    # Keep the full operating principles in the fixed context. Detailed method
+    # pages are frozen here and stay outside it until requested.
+    documents = {'prepare-rua1-source': preparation}
+    for skill, _, _ in methods.values():
+        if skill not in documents:
+            documents[skill] = (LIBRARY/'skills'/skill/'SKILL.md').read_text()
+    outputs = {
+        'source-semantics': 'Original-clock evidence and remaining semantic uncertainty',
+        'depth': 'Versioned RGB-D checks, changed pixels and adopted depth',
+        'scene-and-assets': 'Scene entity bindings and checked geometry',
+        'tracking': 'Observed masks and estimates with coverage and projection evidence',
+        'asset-fidelity': 'Selected compiled shape and working-part evidence, with source appearance',
+        'scene-assembly': 'Compiled footprint, levels, initial placement and declared join measurements',
+        'coarse-fidelity': 'Source-clock comparisons of coarse hand and object motion',
+        'prelude-checkpoint': 'Four scene, asset, motion and preparation findings bound to current handoff inputs',
+        'handoff': 'Sealed original-clock inputs and outstanding reconstruction issues',
+    }
+
+    def read(name=None, start_line=1):
+        if name is None:
+            return dict(methods=[dict(name=key, when=row[1], evidence_tools=row[2], output=outputs[key])
+                                 for key, row in methods.items()])
+        if name not in methods:
+            raise ToolFeedbackError('Choose a method available to this stage')
+        skill, condition, tools = methods[name]
+        document = documents[skill]
+        if name == 'depth':
+            _, _, approval = preparation.partition('## Approve depth before using it downstream')
+            _, found, relations = document.partition('## Review hand–object relative depth')
+            if found:
+                document = '## Approve the current Prelude depth\n' + approval.strip() + '\n\n' + found + relations
+        elif name in ('scene-and-assets', 'tracking', 'handoff'):
+            heading = {'scene-and-assets': '## 场景和资产', 'tracking': '## 怎样帮助 SAM3.1、WiLoR、FoundationPose',
+                       'handoff': '## 交付和返工'}[name]
+            _, found, section = policy.partition(heading)
+            if found:
+                document = heading + section.split('\n## ', 1)[0]
+        lines = document.splitlines()
+        end = min(len(lines), start_line+59)
+        return dict(name=name, when=condition, skill=skill, evidence_tools=tools, output=outputs[name],
+                    guidance='\n'.join(lines[start_line-1:end]), start_line=start_line,
+                    next_line=end+1 if end < len(lines) else None)
+
+    arguments = _object(name=dict(type=['string', 'null']), start_line=dict(type='integer', minimum=1))
+    arguments['required'] = []
+    return Tool('read_operation_method', 'Find the method relevant to the current source node and evidence gap. '
+                'Omit name to see available methods, or pass one name for guidance and callable tools.',
+                read, arguments, dict(type='object'))
+
+
+@lru_cache(maxsize=192)
+def _project_literal_handles(root, skill_id, code_identity, argv):
+    from .case_workbench import CaseWorkbench
+    folder=Path(root)/skill_id/'scripts'
+    scripts={name:folder/name for name,_sha in code_identity}
+    contract=CaseWorkbench.script_contract(list(argv),scripts)
+    return tuple(contract['inputs']),tuple(contract['source_literals']),contract['dynamic_inputs']
+
+
+def _transfer_digest(method):
+    # Without this evidence a script is always a readable case example.
+    # Full source inspection remains available on its exact invocation card.
+    origin=method.get('source_job') or {}
+    if method.get('transfer'):
+        return origin.get('qualification_sha256') or (origin.get('qualification') or {}).get('sha256')
+
+
+def project_invocation_card(method, inputs, *, probe=None, _roots=None):
+    """Expose only the example-specific mounts and unresolved semantic arguments.
+    The caller chooses the exact candidate and adapts the example; no speculative aliasing.
+    """
+    argv=method.get('example_argv')
+    if not method.get('code') or not isinstance(argv,list):return None
+    handles=list(dict.fromkeys(x.removeprefix('/inputs/') for x in argv
+                if isinstance(x,str) and x.startswith('/inputs/')))
+    # Legacy published examples often have literal /inputs paths in their
+    # script instead of argv. Do not call an empty invocation mount-ready
+    # merely because its command line has no input parameters.
+    specific=();dynamic=False;checked=False
+    try:
+        from .workbench_learning import project_skill_roots
+        key=method['name'].removeprefix('workbench:')
+        roots=project_skill_roots() if _roots is None else _roots
+        root=next((p for p in roots if (p/key/'PROVENANCE.json').is_file()),None)
+        if root is not None:
+            identity=tuple(sorted((name,row['sha256']) for name,row in method['code'].items()))
+            literal,specific,dynamic=_project_literal_handles(str(root),method['name'].removeprefix('workbench:'),identity,tuple(argv))
+            handles=list(dict.fromkeys([*handles,*literal]))
+            checked=True
+    except (OSError,ValueError,KeyError,TypeError):pass
+    missing=[x for x in handles if x not in inputs]
+    fill=list(dict.fromkeys(x for x in argv if isinstance(x,str) and x.startswith('<') and x.endswith('>')))
+    args=dict(name=method['name'],reason='Apply this verified method to the current measured state')
+    from .workbench_learning import invocation_roles,probe_mount_roles,MATERIAL_FIT,MATERIAL_SPEC,MATERIAL_STATIONS,STATION_SPEC
+    placeholders,aliases=probe_mount_roles(method)
+    probe_fields={k:probe[k] for k in ('preflight_id','probe_id')} if probe and all(k in probe for k in ('preflight_id','probe_id')) else None
+    if probe_fields and (placeholders or aliases):
+        offered=probe.get('workbench_inputs') or {}
+        prefix='probe_'+probe_fields['preflight_id'][:20]+'_'+probe_fields['probe_id']+'_'
+        available_role=lambda role: role in offered or prefix+role in inputs
+        if all(available_role(role) for role in placeholders.values()) and all(available_role(role) for role in aliases.values()):
+            args['probe']=probe_fields
+            fill=[x for x in fill if x not in placeholders]
+            missing=[x for x in missing if x not in aliases or not available_role(aliases[x])]
+    if fill:
+        args['role_values']={key:values[0] if len(values)==1 else list(values)
+                             for key,values in invocation_roles(argv).items() if any(v in fill for v in values)}
+    if method['name']==MATERIAL_STATIONS and 'role_values' in args:
+        args['role_values']['spec_json']=STATION_SPEC
+    if missing:
+        literal_aliases={x.removeprefix('/inputs/') for x in argv if x.startswith('/inputs/')}
+        if missing_aliases:=[x for x in missing if x in literal_aliases]:
+            args['input_overrides']={x:'<exact current input handle>' for x in missing_aliases}
+    # A completed owner job verifies the archived case, not portability.
+    # Parameterized methods are separately qualified with their source job's
+    # actual calculation evidence. Avoid claiming cross-case execution from
+    # a static string scan (integer geom IDs and fixed times can be hidden).
+    origin=method.get('source_job') or {}
+    qualification_sha=_transfer_digest(method)
+    qualified=False
+    if checked and qualification_sha:
+        from .case_workbench import file_hash
+        receipt=Path(root)/method['name'].removeprefix('workbench:')/'QUALIFIED.json'
+        try:qualified=file_hash(receipt)==qualification_sha
+        except OSError:pass
+    transfer_scope=origin.get('qualification_scope') or origin.get('scope')
+    status='case_example' if not(checked and qualified) or specific or dynamic else 'needs_binding' if missing or fill else 'runnable'
+    code_mounts=method.get('code_mounts',{'code_files':[method['name']]})
+    if status=='case_example':
+        return dict(status=status,name=method['name'],ready=False,ready_to_run=False,
+            kind='historical_code',source_specific_literals=list(specific)[:8],dynamic_input_discovery=dynamic,
+            required_input_handles=handles,missing_current_handles=missing,
+            open=dict(tool='read_operation_method',arguments=dict(name=method['name'])),
+            code_mounts=code_mounts,
+            usage='Original historical code, not a qualified cross-case invocation. Read and adapt its current-case geometry/time/input dependencies or import useful functions directly in an ordinary workbench command.')
+    time_rule = ''
+    if method['name']=='workbench:follow-witnessed-moving-material-station-0e8c43f43d0723f4':
+        time_rule = ('Use saved_t0 <= anchor_s <= start_s < end_s <= saved_t1. '
+                     'The probe may start earlier than the correction. Keep the witnessed anchor. ')
+    return dict(status=status,tool='run_case_skill',arguments_to_complete=args,example_argv=argv,
+        required_input_handles=handles,missing_current_handles=missing,
+        ready=status=='runnable',ready_to_run=status=='runnable',
+        kind='construct_control' if method.get('construct_control') or 'control_edits.json' in method.get('declared_outputs',[]) else 'measure',
+        role_values_to_fill=fill,qualified_calculation_scope=transfer_scope,code_mounts=code_mounts,
+        **(dict(probe_roles=dict(automatic=list(placeholders.values())+list(aliases.values()),select='An explicit sealed probe binds its measured data; choose control_reference separately if constructing on a different parent.')) if placeholders or aliases else {}),
+        usage=(MATERIAL_SPEC+' Use probe={preflight_id,probe_id} for measured data. Choose control_reference separately.' if method['name']==MATERIAL_FIT else
+               ('Fill the existing role_values before execution. For a saved invocation reuse the original workbench job with exact inputs. ' if fill else '')+time_rule+'Supply only current semantic roles in the shown flag-keyed role_values (or the original placeholder keys). Ordered values preserve explicit contact choices. Saved argv, exact scripts and declared mounts are retained. Use probe={preflight_id,probe_id} for measured files. Reserve input_roles for exact template aliases. Choose control_reference separately. Source is importable with code_files.'))

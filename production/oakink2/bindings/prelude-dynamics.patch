@@ -1,0 +1,296 @@
+diff --git a/src/agent_retarget/retarget/conditioning.py b/src/agent_retarget/retarget/conditioning.py
+index 07a8c0a..6403004 100644
+--- a/src/agent_retarget/retarget/conditioning.py
++++ b/src/agent_retarget/retarget/conditioning.py
+@@ -55,5 +55,5 @@ def robot_reference_array(model, values, *, velocity=False, actuator_order=False
+ 
+ 
+-def _hand_channels_only(model, original, conditioned):
++def _preserved(model, original, conditioned):
+     import numpy as np
+     if set(original)!=set(conditioned):raise ValueError('Conditioning changed reference fields')
+@@ -69,15 +69,9 @@ def _hand_channels_only(model, original, conditioned):
+             or not np.array_equal(original['qvel'][:,vother],conditioned['qvel'][:,vother])):
+         raise ValueError('Robot conditioning changed passive object motion')
+-    if not np.isfinite(conditioned['qpos']).all() or not np.isfinite(conditioned['qvel']).all():
+-        raise ValueError('Robot conditioning produced nonfinite reference')
+-    return qadr,vadr
+-
+-
+-def _preserved(model, original, conditioned):
+-    import numpy as np
+-    qadr,vadr=_hand_channels_only(model, original, conditioned)
+     if (not np.array_equal(original['qpos'][:2],conditioned['qpos'][:2])
+             or not np.array_equal(original['qvel'][:2],conditioned['qvel'][:2])):
+         raise ValueError('Robot conditioning changed initialization samples')
++    if not np.isfinite(conditioned['qpos']).all() or not np.isfinite(conditioned['qvel']).all():
++        raise ValueError('Robot conditioning produced nonfinite reference')
+     return qadr,vadr
+ 
+diff --git a/src/agent_retarget/retarget/reference_geometry.py b/src/agent_retarget/retarget/reference_geometry.py
+index 5e211c6..cab75e6 100644
+--- a/src/agent_retarget/retarget/reference_geometry.py
++++ b/src/agent_retarget/retarget/reference_geometry.py
+@@ -6,5 +6,5 @@ The same collision permissions and component bindings as the solver are used.
+ import numpy as np
+ from .robot_binding import hands
+-from .kinematic import collision_enabled_pairs, contact_capable_geometries
++from .kinematic import collision_enabled_pairs
+ 
+ 
+@@ -24,28 +24,23 @@ def full_clearance(model,qpos,time_s,active_hands,bindings,*,gross_penetration_m
+         while body and body!=root:body=int(model.body_parentid[body])
+         return body==root
+-    if not active_hands or not set(active_hands)<=set(robot):
+-        raise ValueError('Geometry inspection requires model-bound active hands')
+-    hand_bodies={s:{b for b in range(model.nbody) if under(b,robot[s]['palm_body'])} for s in robot}
++    hand_bodies={s:{b for b in range(model.nbody) if under(b,robot[s]['palm_body'])} for s in active_hands}
+     object_bodies={b for binding in bindings for b in range(model.nbody) if under(b,int(binding['body_id']))}
+     all_hands=set().union(*hand_bodies.values());groups={}
+-    native_hands={}
+     for s,bodies in hand_bodies.items():
+         native=[g for g in range(model.ngeom) if int(model.geom_bodyid[g]) in bodies and (model.geom(g).name or '').startswith('collision_hand_')]
+-        if s in active_hands and not native:raise ValueError('Native collision hand geometry absent for '+s)
+-        native_hands[s]=native
+-        if s in active_hands:groups[s]=native
++        if not native:raise ValueError('Native collision hand geometry absent for '+s)
++        groups[s]=native
+     targets=[]
+     object_roots={int(binding['body_id']):str(binding['object_id']) for binding in bindings} if include_object_support else {}
+     object_geometry={}
+     fixed_geometry=set()
+-    physical=contact_capable_geometries(model)
+-    for g in sorted(physical):
+-        body=int(model.geom_bodyid[g])
+-        if body in all_hands:continue
++    for g in range(model.ngeom):
++        body=int(model.geom_bodyid[g]);name=model.geom(g).name or ''
++        if body in all_hands or name.endswith('_visual'):continue
+         fixed=True;parent=body
+         while parent:
+             if model.body_jntnum[parent] or model.body_mocapid[parent]>=0:fixed=False;break
+             parent=int(model.body_parentid[parent])
+-        if body in object_bodies or fixed:targets.append(g)
++        if body in object_bodies or (fixed and (model.geom_contype[g] or model.geom_conaffinity[g])):targets.append(g)
+         if include_object_support:
+             owner=body
+@@ -56,15 +51,9 @@ def full_clearance(model,qpos,time_s,active_hands,bindings,*,gross_penetration_m
+                 fixed_geometry.add(g)
+     if not targets:raise ValueError('No native object/workspace geometry available for full-reference clearance')
+-    # The other hand's physical shapes remain geometrically relevant even if
+-    # contact is deferred until dynamics. Never compare a hand to itself.
+-    hand_side={g:s for s,geoms in native_hands.items() for g in geoms}
+-    targets.extend(g for g in hand_side if g not in targets)
+     hg=np.array([g for geoms in groups.values() for g in geoms],int);tg=np.array(targets,int)
+     side_for={g:s for s,geoms in groups.items() for g in geoms};data=mujoco.MjData(model)
+     radii=model.geom_rbound[hg,None]+model.geom_rbound[tg][None,:]
+     plane=(model.geom_type[tg]==mujoco.mjtGeom.mjGEOM_PLANE)
+-    allowed=np.array([[g not in hand_side or (side_for[h]!=hand_side[g] and (hand_side[g] not in groups or h<g))
+-                      for g in tg] for h in hg],dtype=bool)
+-    worst=None;failures=[];queried=0;named_interference={}
++    worst=None;failures=[];queried=0
+     support_witnesses={}
+     for index,pose in enumerate(qpos):
+@@ -95,5 +84,5 @@ def full_clearance(model,qpos,time_s,active_hands,bindings,*,gross_penetration_m
+         # Only a negative minimum needs an exact witness. Positive clearances
+         # remain a conservative bound, never reported as measured contact.
+-        pairs=np.argwhere((lower<0.)&allowed)
++        pairs=np.argwhere(lower<0.)
+         frame_worst=None
+         for a,b in pairs:
+@@ -105,11 +94,5 @@ def full_clearance(model,qpos,time_s,active_hands,bindings,*,gross_penetration_m
+             row=dict(frame=index,source_time_s=float(clock[index]),hand=side_for[h],
+                 hand_geom=model.geom(h).name,target_geom=model.geom(g).name,
+-                target_kind='other_hand' if g in hand_side else 'physical_object_or_workspace',
+                 signed_distance_m=distance,nearest_points_world_m=segment.reshape(2,3).tolist())
+-            if distance<0:
+-                key=(h,g)
+-                rec=named_interference.setdefault(key,dict(first=row,worst=row,frames=0))
+-                rec['frames']+=1
+-                if distance<rec['worst']['signed_distance_m']:rec['worst']=row
+             if frame_worst is None or distance<frame_worst['signed_distance_m']:frame_worst=row
+         if frame_worst is not None:
+@@ -120,8 +103,5 @@ def full_clearance(model,qpos,time_s,active_hands,bindings,*,gross_penetration_m
+         gross_penetration_bound_m=gross_penetration_m,worst=worst,invalid_frame_count=len(failures),
+         failed_frame_witnesses=failures,native_distance_queries=queried,
+-        named_interference_count=len(named_interference),
+-        deepest_named_interferences=sorted(named_interference.values(),key=lambda x:x['worst']['signed_distance_m'])[:12],
+-        verdict_scope='passed only means no sample exceeded the coarse gross bound; intended material contact, task geometry and reachability remain the owner decision. Smaller named non-intended interference can still invalidate a grasp.',
+-        scope='Active physical hand shapes versus compiled collision-capable object/workspace shapes and the other physical hand; explicit pairs retained, visual-only geometry excluded. Hand masks are not changed. No force/closure or hidden support proof.',
++        scope='All active native hand collision shapes versus declared object collision shapes and fixed colliding workspace, independently of hand contact masks. No force/closure or hidden support proof.',
+         physics_steps=0,physical_masks_changed=False)
+     if include_object_support:
+@@ -157,16 +137,14 @@ def snapshot(model, qpos, active_hands, bindings, *, geometry_only=False):
+         while current and current not in roots:current=int(model.body_parentid[current])
+         if current in roots:owner[body]=roots[current]
+-    physical=contact_capable_geometries(model)
+-    groups={oid:[g for g in sorted(physical) if owner.get(int(model.geom_bodyid[g]))==oid] for oid in objects}
++    groups={oid:[g for g in range(model.ngeom) if owner.get(int(model.geom_bodyid[g]))==oid] for oid in objects}
+     if geometry_only:
+         # Upstream robot templates may defer contact activation to RUA2.
+         # Query their actual collision meshes without changing those masks or
+         # substituting the visual convex hull for a hollow collision surface.
+-        # Groups already use physical masks and explicit compiled pairs,
+-        # independently of whether the current hand can contact them.
+-        pass
++        groups={oid:[g for g in geoms if not (model.geom(g).name or '').endswith('_visual')]
++                for oid,geoms in groups.items()}
+     occupied=set(owner)|set().union(*hand_bodies.values())
+     supports=[]
+-    for g in sorted(physical):
++    for g in range(model.ngeom):
+         body=int(model.geom_bodyid[g]);current=body;fixed=True
+         while current:
+diff --git a/src/agent_retarget/rua/kinematic_contact_evidence.py b/src/agent_retarget/rua/kinematic_contact_evidence.py
+index 3697aa4..9687372 100644
+--- a/src/agent_retarget/rua/kinematic_contact_evidence.py
++++ b/src/agent_retarget/rua/kinematic_contact_evidence.py
+@@ -10,104 +10,6 @@ from .reference_acceptance import interaction_geometry
+ 
+ 
+-
+-def _free_assemblies(assets):
+-    for rec in assets.values():
+-        native = (rec.get('asset_provenance') or {}).get('native') or {}
+-        if (native.get('floating_coordinates') and rec.get('root_component_id') in rec.get('free_joints', {})
+-                and (rec.get('mechanism') or {}).get('kind') == 'native_passive'):
+-            yield rec
+-
+-
+-def sample_source_clock(times_s, *, reference=None, model=None, motion=None, bindings=None, assets=None):
+-    """Sample a staged guide for FK on the original clock. Return qpos, never a new reference.
+-
+-    Keep knots exactly. Between knots, use world targets for floating members of
+-    released assemblies. Independently interpolating two cancelling rotations
+-    with a parent-relative slide can manufacture motion on a stationary part.
+-    """
+-    import json
+-    import mujoco
+-    from scipy.spatial.transform import Rotation, Slerp
+-    from agent_retarget.scene_init.downstream import canonical_targets, _project_observed_floating_members
+-    from agent_retarget.scene_init.mechanisms import tracked_floating_layout
+-    from agent_retarget.scene_init.source_frame_registration import native_pose_targets
+-    from agent_retarget.scene_init.source import source_times
+-
+-    inputs = Path('/inputs')
+-    if model is None:
+-        model = mujoco.MjModel.from_binary_path(str(inputs/'compiled_model.mjb'))
+-    if reference is None:
+-        with np.load(inputs/'compiled_reference.npz', allow_pickle=False) as a:
+-            reference = {k:a[k] for k in ('time_s','qpos','object_ids')}
+-    if bindings is None:
+-        bindings = json.loads((inputs/'compiled_BINDINGS.json').read_bytes())
+-    if assets is None:
+-        assets = json.loads((inputs/'compiled_ASSETS.json').read_bytes())
+-    if motion is None:
+-        with np.load(inputs/'source_motion.npz',allow_pickle=False) as a:
+-            motion = {k:a[k] for k in ('frame_ids','source_time_s','object_ids','object_transforms','world_from_source') if k in a}
+-    t = np.asarray(reference['time_s'],float)
+-    q = np.asarray(reference['qpos'])
+-    a = np.atleast_1d(np.asarray(times_s,float))
+-    src = source_times(motion)
+-    if (t.ndim!=1 or len(t)<2 or not np.isfinite(t).all() or not (np.diff(t)>0).all()
+-            or q.shape!=(len(t),model.nq) or not np.isfinite(q).all() or q.dtype.kind!='f'
+-            or a.ndim!=1 or not len(a) or not np.isfinite(a).all()
+-            or a.min()<max(src[0],t[0]) or a.max()>min(src[-1],t[-1])):
+-        raise ValueError('Use finite times covered by both the source and the staged reference.')
+-    ids = list(map(str,motion['object_ids']))
+-    tracked = {r['object_id']:r for r in bindings if r['object_id'] in ids}
+-    if (ids!=list(map(str,reference['object_ids'])) or len(set(ids))!=len(ids)
+-            or len(tracked)!=len(ids) or len(bindings)!=len(set(r['object_id'] for r in bindings))):
+-        raise ValueError('Original object tracks and compiled reference identities differ.')
+-    index = {obj:i for i,obj in enumerate(ids)}
+-    for obj,b in tracked.items():
+-        if 'body_name' in b and 'body_id' in b and model.body(b['body_name']).id!=b['body_id']:
+-            raise ValueError('Body name and index disagree for '+obj)
+-    right = np.searchsorted(t,a)
+-    out = q[right].copy()
+-    between = t[right]!=a
+-    if not between.any():
+-        return out
+-    sample=a[between]
+-    # Preserve hand channels, passive mechanisms and untracked context from the
+-    # staged guide. Quaternion signs have no geometric meaning.
+-    r=right[between]
+-    alpha=((sample-t[r-1])/(t[r]-t[r-1]))[:,None]
+-    y=(1-alpha)*q[r-1]+alpha*q[r]
+-    for j,kind in enumerate(model.jnt_type):
+-        if kind not in (mujoco.mjtJoint.mjJNT_BALL,mujoco.mjtJoint.mjJNT_FREE):
+-            continue
+-        start=int(model.jnt_qposadr[j])+(3 if kind==mujoco.mjtJoint.mjJNT_FREE else 0)
+-        span=slice(start,start+4)
+-        rot=Rotation.from_quat(q[:,span][:,[1,2,3,0]])
+-        y[:,span]=Slerp(t,rot)(sample).as_quat()[:,[3,0,1,2]]
+-    poses=None
+-    for rec in _free_assemblies(assets):
+-        root=rec['root_component_id']
+-        group=rec['component_bodies']
+-        if not set(group).intersection(ids):
+-            continue
+-        if any(k not in tracked or tracked[k].get('body_name')!=v for k,v in group.items()):
+-            raise ValueError('Floating-member registration differs from the selected bindings.')
+-        root_body=model.body(group[root]).id
+-        jid=model.joint(rec['free_joints'][root]).id
+-        if model.jnt_bodyid[jid]!=root_body or model.jnt_type[jid]!=mujoco.mjtJoint.mjJNT_FREE:
+-            raise ValueError('Expected the registered free assembly root.')
+-        for names in rec['asset_provenance']['native']['floating_coordinates'].values():
+-            layout=tracked_floating_layout(model,root_body,[rec['prefix']+name for name in names])
+-            if layout is None or model.body(int(layout[0])).name not in group.values():
+-                raise ValueError('Expected a registered, unconstrained floating member.')
+-        if poses is None:
+-            poses=native_pose_targets(canonical_targets(motion,sample),[tracked[o] for o in ids])
+-        start=int(model.jnt_qposadr[jid])
+-        y[:,start:start+7]=poses[:,index[root]]
+-        _project_observed_floating_members(model,y,poses,index,rec)
+-    out[between]=y
+-    return out
+-
+-
+ def inspect(prepared, operation, phase_id, object_ids, source_frames, hands,
+-            contact_pairs=None, *, motion=None):
++            contact_pairs=None):
+     import mujoco
+ 
+@@ -119,5 +21,5 @@ def inspect(prepared, operation, phase_id, object_ids, source_frames, hands,
+         raise ValueError('For a named contact use before, during, and after source frames in that order')
+     model = mujoco.MjModel.from_binary_path(str(root/'model.mjb'))
+-    bound, physical = replay_binding_scope(root)
++    _, physical = replay_binding_scope(root)
+     known = {row['object_id']: row for row in physical}
+     missing = sorted(set(object_ids) - known.keys())
+@@ -127,20 +29,9 @@ def inspect(prepared, operation, phase_id, object_ids, source_frames, hands,
+     with np.load(root/'reference.npz', allow_pickle=False) as file:
+         time, poses = file['time_s'], file['qpos']
+-        registered = None
+-        if motion is not None and (root/'ASSETS.json').is_file():
+-            import json
+-            assets = json.loads((root/'ASSETS.json').read_bytes())
+-            tracked = set(map(str,motion['object_ids']))
+-            if any(set(rec['component_bodies']).issubset(tracked) for rec in _free_assemblies(assets)):
+-                # Only between-sample queries use this path. No mutation of the candidate.
+-                registered = sample_source_clock([operation.clock[f] for f in source_frames],
+-                    reference=dict(time_s=time,qpos=poses,object_ids=file['object_ids']),
+-                    model=model,motion=motion,bindings=bound,assets=assets)
+     samples = []
+-    for i,frame in enumerate(source_frames):
++    for frame in source_frames:
+         at = float(operation.clock[frame])
+         index = int(np.argmin(abs(time-at)))
+-        point = poses[index] if registered is None else registered[i]
+-        evidence = snapshot(model, point, hands, selected, geometry_only=True)
++        evidence = snapshot(model, poses[index], hands, selected, geometry_only=True)
+         compact = {}
+         for side, hand in evidence['hands'].items():
+@@ -149,10 +40,6 @@ def inspect(prepared, operation, phase_id, object_ids, source_frames, hands,
+                 for item in geometry['nearest_object_surfaces']:
+                     compact[side][item['object_id']].append(dict(hand_geom=geometry['hand_geom'], **item))
+-        row=dict(source_frame=frame, source_time_s=at, reference_time_s=float(time[index]),
+-                 reference_index=index, nearest_native_geometry=compact)
+-        if registered is not None and time[index]!=at:
+-            row.update(reference_time_s=at,nearest_reference_time_s=float(time[index]),
+-                       sample_basis='source_world_floating_members_with_interpolated_hand')
+-        samples.append(row)
++        samples.append(dict(source_frame=frame, source_time_s=at, reference_time_s=float(time[index]),
++                           reference_index=index, nearest_native_geometry=compact))
+     applicable = set(object_ids)-set(missing)
+     pairs = [row for row in contact_pairs or () if row['object_id'] in applicable and row['hand'] in hands]

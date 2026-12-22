@@ -1,0 +1,1649 @@
+diff --git a/library/prelude_methods/asset-capability/source_node_pair.py b/library/prelude_methods/asset-capability/source_node_pair.py
+index bf0d6dc..475da49 100644
+--- a/library/prelude_methods/asset-capability/source_node_pair.py
++++ b/library/prelude_methods/asset-capability/source_node_pair.py
+@@ -1,158 +1,55 @@
+-"""Registered GT geometry over a source clock. Zero integration, not a physical pass."""
+-import argparse,json
+-from pathlib import Path
+-from itertools import combinations
++"""Object-pair distance at registered source poses for a Prelude semantic node.
++
++The result reports named collisions and signed distances. Intended contacts and
++acceptable outcomes are defined by the task and source evidence.
++"""
++import json
++
+ import mujoco as mj
+ import numpy as np
+ from scipy.spatial.transform import Rotation
+-from agent_retarget.scene_init.downstream import project_configuration
+-from agent_retarget.scene_init.bindings import component_poses
+-from agent_retarget.scene_init.dexagent.scene import collidable_geoms
++
++from agent_retarget.scene_init.dexagent.scene import collidable_geoms, subtree
+ from agent_retarget.rua.native_initial_boundary import load_compiled_state
+ from agent_retarget.rua.prelude_delivery import bind
+ 
+-def read(path):
+-    return json.loads(Path(path).read_bytes())
+-
+-def fixture(model_path, initial_path, bindings_path, assets_path, track_path=None):
+-    model=mj.MjModel.from_binary_path(str(model_path))
+-    if model.nu: raise ValueError("Use the object-only Prelude scene")
+-    initial=load_compiled_state(model,Path(initial_path),'episode_initial_state')
+-    bindings=read(bindings_path);assets=read(assets_path)
+-    if isinstance(assets,list): assets={x['asset_id']:x for x in assets}
+-    tracks=None
+-    if track_path is not None:
+-        with np.load(track_path,allow_pickle=False) as z:
+-            ids=list(map(str,z['object_ids']))
+-            if 'object_transforms_world' in z:
+-                tracks=(np.array(z['time_s']),ids,np.array(z['object_transforms_world']))
+-            else:
+-                from agent_retarget.scene_init.source import source_times,world_from_source
+-                motion={k:z[k] for k in ('source_time_s','frame_ids','world_from_source','object_transforms') if k in z}
+-                tracks=(source_times(motion),ids,world_from_source(motion)@motion['object_transforms'])
+-    return model,initial,bindings,assets,tracks
+-
+-def targets_at(poses):
+-    return np.concatenate((poses[...,:3,3],
+-        Rotation.from_matrix(poses[...,:3,:3].reshape(-1,3,3)).as_quat()[:,[3,0,1,2]].reshape(*poses.shape[:2],4)),axis=-1)
+-
+-def project(model,initial,bindings,assets,ids,poses):
+-    by={str(x['object_id']):x for x in bindings}
+-    if len(by)!=len(bindings) or not set(ids)<=set(by):raise ValueError("Use matching source tracks and installed bindings")
+-    ordered=[by[x] for x in ids];target=targets_at(poses)
+-    q=project_configuration(model,initial.qpos.copy(),np.zeros((len(target),model.nu)),target,ordered,assets,actuator_order=True)
+-    return q,target,ordered
+-
+-def geom_groups(model,bindings):
+-    # Assign each collider to nearest tracked ancestor so a hinged lid does
+-    # not belong to its base's collision set just because it is a descendant.
+-    owners={}
+-    for row in bindings:
+-        bid=int(row['body_id']) if 'body_id' in row else int(model.body(row['body_name']).id)
+-        if bid in owners:raise ValueError("Distinct source components require distinct installed functional bindings")
+-        owners[bid]=str(row['object_id'])
+-    groups={obj:[] for obj in owners.values()};groups['__untracked_scene__']=[]
+-    explicit={int(g) for g in np.r_[model.pair_geom1,model.pair_geom2]}
+-    for g in sorted(set(collidable_geoms(model,range(model.nbody)))|explicit):
+-        b=int(model.geom_bodyid[g])
+-        while b and b not in owners:b=int(model.body_parentid[b])
+-        groups[owners.get(b,'__untracked_scene__')].append(g)
+-    return groups
+ 
+-def rotation(q):
+-    return Rotation.from_quat(q[3:][[1,2,3,0]])
+-def pose_delta(observed,target):
+-    return dict(position_mm=float(1000*np.linalg.norm(observed[:3]-target[:3])),
+-                rotation_deg=float(np.rad2deg((rotation(target).inv()*rotation(observed)).magnitude())))
+-def relative(a,b):
+-    r=rotation(b).inv()
+-    return np.r_[r.apply(a[:3]-b[:3]),(r*rotation(a)).as_quat()[[3,0,1,2]]]
+-
+-def geometry(model,initial,bindings,assets,ids,poses,times,pairs):
+-    q,target,ordered=project(model,initial,bindings,assets,ids,poses)
+-    groups=geom_groups(model,ordered);observed=component_poses(model,q,ordered)
+-    index={x:i for i,x in enumerate(ids)}
+-    active=list(dict.fromkeys(x for pair in pairs for x in pair if x in index))
+-    for a,b in pairs:
+-        if a==b or a not in groups or b not in groups:raise ValueError("Name distinct registered objects or __untracked_scene__")
+-    data=mj.MjData(model);rows=[]
+-    limits=[j for j in range(model.njnt) if model.jnt_limited[j] and model.jnt_type[j] in (mj.mjtJoint.mjJNT_HINGE,mj.mjtJoint.mjJNT_SLIDE)]
+-    for k,t in enumerate(times):
+-        data.qpos[:]=q[k];data.qvel[:]=0
+-        mj.mj_kinematics(model,data);mj.mj_comPos(model,data)
+-        row=dict(source_time_s=float(t),objects={o:pose_delta(observed[k,index[o]],target[k,index[o]]) for o in active},pairs=[],out_of_range_joints=[])
+-        for j in limits:
+-            v=float(q[k,model.jnt_qposadr[j]]);lo,hi=map(float,model.jnt_range[j])
+-            if not lo-1e-9<=v<=hi+1e-9:row['out_of_range_joints'].append(dict(joint=model.joint(j).name,value=v,range=[lo,hi]))
+-        for a,b in pairs:
+-            ga,gb=groups[a],groups[b];result=dict(objects=[a,b],geom_counts=[len(ga),len(gb)])
+-            if ga and gb:
+-                explicit_pairs={tuple(sorted((int(i),int(j)))) for i,j in zip(model.pair_geom1,model.pair_geom2)}
+-                candidates=[(i,j) for i in ga for j in gb if ((model.geom_contype[i]&model.geom_conaffinity[j]) or (model.geom_contype[j]&model.geom_conaffinity[i]) or tuple(sorted((i,j))) in explicit_pairs)]
+-                if candidates:
+-                    closest,i,j=min((float(mj.mj_geomDistance(model,data,i,j,1.,None)),i,j) for i,j in candidates)
+-                    result.update(distance_mm=1000*closest,geoms=[model.geom(i).name,model.geom(j).name],collision_masks_match=bool((model.geom_contype[i]&model.geom_conaffinity[j]) or (model.geom_contype[j]&model.geom_conaffinity[i])),explicit_pair=tuple(sorted((i,j))) in explicit_pairs)
+-                else:result.update(distance_mm=None,reason='No pair joins these collision masks or explicit pairs.')
+-            else:result.update(distance_mm=None,reason="no enabled collision geometry for one role")
+-            if a in index and b in index:
+-                ia,ib=index[a],index[b]
+-                result['relative_pose_error']=pose_delta(relative(observed[k,ia],observed[k,ib]),relative(target[k,ia],target[k,ib]))
+-            row['pairs'].append(result)
+-        rows.append(row)
+-    return rows
+-
+-def summarize(rows,pairs):
+-    out=[]
+-    for i,pair in enumerate(pairs):
+-        vals=[dict(source_time_s=r['source_time_s'],**r['pairs'][i]) for r in rows if r['pairs'][i]['distance_mm'] is not None]
+-        out.append(dict(objects=list(pair),samples=len(vals),closest=min(vals,key=lambda v:v['distance_mm']) if vals else None,
+-                        initial=vals[0] if vals else None,terminal=vals[-1] if vals else None,first_negative=next((v for v in vals if v['distance_mm']<0),None)))
+-    return out
+-
+-def summarize_objects(rows):
+-    out={}
+-    for obj in rows[0]['objects']:
+-        values=[dict(source_time_s=r['source_time_s'],**r['objects'][obj]) for r in rows]
+-        out[obj]=dict(initial=values[0],terminal=values[-1],worst_position=max(values,key=lambda x:x['position_mm']),
+-                      worst_rotation=max(values,key=lambda x:x['rotation_deg']))
+-    return out
+-
+-def measure_window(model_path,initial_path,bindings_path,assets_path,track_path,window_s,pairs=None,primary=None,secondary=None):
+-    model,initial,bindings,assets,tracks=fixture(model_path,initial_path,bindings_path,assets_path,track_path)
+-    clock,ids,poses=tracks;start,end=map(float,window_s)
+-    if not np.isfinite([start,end]).all() or start>end or start<clock[0]-1e-7 or end>clock[-1]+1e-7:raise ValueError("Select a real source-clock interval")
+-    if pairs is None:
+-        focus=set(primary or [])|set(secondary or [])
+-        if not focus or not focus<=set(ids):raise ValueError("Choose actual primary and secondary object IDs")
+-        pairs=[(a,b) for a,b in combinations(ids,2) if a in focus or b in focus]
+-        pairs.extend((a,'__untracked_scene__') for a in ids if a in focus)
+-    if not pairs or any(len(p)!=2 for p in pairs):raise ValueError("Specify relevant named pairs")
+-    first=int(np.argmin(abs(clock-start)));last=int(np.argmin(abs(clock-end)));idx=np.arange(first,last+1)
+-    rows=geometry(model,initial,bindings,assets,ids,poses[idx],clock[idx],pairs)
+-    return dict(kind='source_gt_geometry_zero_integration',requested_window_s=[start,end],actual_window_s=[float(clock[first]),float(clock[last])],
+-                count=len(rows),inputs={k:bind(Path(v)) for k,v in dict(model=model_path,initialization=initial_path,bindings=bindings_path,assets=assets_path,source_track=track_path).items()},
+-                pairs=summarize(rows,pairs),objects=summarize_objects(rows),joint_range_violations=sum(len(r['out_of_range_joints']) for r in rows),rows=rows)
+-
+-def measure_pair(folder,frames,frame_times,gt_times,gt_poses,object_indices,objects):
+-    """Backward-compatible exact-frame interface, including articulated bindings."""
+-    folder=Path(folder)
+-    if len(objects)!=2 or len(set(objects))!=2 or len(frames)==0:raise ValueError("Bind two distinct objects and source frames")
+-    model,initial,bindings,assets,_=fixture(folder/'model.mjb',folder/'INITIALIZATION.npz',folder/'BINDINGS.json',folder/'ASSETS.json')
+-    ids=sorted(object_indices,key=object_indices.get);requested=[float(frame_times[f]) for f in frames]
+-    indices=[int(np.argmin(abs(gt_times-t))) for t in requested]
+-    result=geometry(model,initial,bindings,assets,ids,gt_poses[indices][:,[object_indices[x] for x in ids]],np.asarray(gt_times)[indices],[tuple(objects)])
+-    rows=[dict(frame=int(f),source_time_s=t,gt_time_s=r['source_time_s'],**r['pairs'][0]) for f,t,r in zip(frames,requested,result)]
+-    valid=[r for r in rows if r['distance_mm'] is not None]
+-    return dict(model=bind(folder/'model.mjb'),initialization=bind(folder/'INITIALIZATION.npz'),count=len(rows),
+-                closest=min(valid,key=lambda r:r['distance_mm']) if valid else None,
+-                median_distance_mm=float(np.median([r['distance_mm'] for r in valid])) if valid else None,
+-                geom_counts=dict(zip(objects,rows[0]['geom_counts'])),rows=rows)
+-
+-def main():
+-    p=argparse.ArgumentParser(description=__doc__)
+-    for k in ('model','initialization','bindings','assets','source_track','request','output'):p.add_argument(k)
+-    a=p.parse_args();request=json.loads(a.request) if a.request.lstrip().startswith('{') else read(a.request)
+-    result=measure_window(a.model,a.initialization,a.bindings,a.assets,a.source_track,**request)
+-    Path(a.output).write_text(json.dumps(result,ensure_ascii=False,allow_nan=False))
+-    print(json.dumps({k:result[k] for k in ('kind','actual_window_s','count','pairs','objects','joint_range_violations')},ensure_ascii=False))
+-if __name__=='__main__':main()
++def read(path):
++    return json.loads(path.read_bytes())
++
++
++def measure_pair(folder, frames, frame_times, gt_times, gt_poses, object_indices, objects):
++    if len(objects) != 2 or len(set(objects)) != 2 or len(frames) == 0:
++        raise ValueError("Bind two different source objects and at least one original frame.")
++    model = mj.MjModel.from_binary_path(str(folder/'model.mjb'))
++    state = load_compiled_state(model, folder/'INITIALIZATION.npz', 'episode_initial_state')
++    bindings = {row['object_id']:row for row in read(folder/'BINDINGS.json')}
++    groups = {}
++    for obj in objects:
++        body = int(model.body(bindings[obj]['body_name']).id)
++        j = int(model.body_jntadr[body])
++        if j < 0 or model.jnt_type[j] != mj.mjtJoint.mjJNT_FREE:
++            raise ValueError('A source object requires its bound free body')
++        geoms = collidable_geoms(model,subtree(model,body))
++        if not geoms:
++            raise ValueError('A source object has no enabled collision parts')
++        groups[obj] = geoms,int(model.jnt_qposadr[j])
++    rows = []
++    first, second = objects
++    for frame in frames:
++        target = float(frame_times[frame])
++        ii = int(np.argmin(abs(gt_times-target)))
++        for obj, (_,adr) in groups.items():
++            pose = gt_poses[ii,object_indices[obj]]
++            state.qpos[adr:adr+3] = pose[:3,3]
++            state.qpos[adr+3:adr+7] = Rotation.from_matrix(pose[:3,:3]).as_quat(scalar_first=True)
++        mj.mj_kinematics(model,state)
++        mj.mj_comPos(model,state)
++        closest,i,j = min((float(mj.mj_geomDistance(model,state,i,j,1.,None)),i,j)
++                          for i in groups[first][0] for j in groups[second][0])
++        rows.append(dict(frame=int(frame),source_time_s=target,gt_time_s=float(gt_times[ii]),distance_mm=1000*closest,
++                         geoms=[model.geom(i).name,model.geom(j).name]))
++    return dict(model=bind(folder/'model.mjb'),initialization=bind(folder/'INITIALIZATION.npz'),
++               count=len(rows),closest=min(rows,key=lambda row:row['distance_mm']),
++               median_distance_mm=float(np.median([r['distance_mm'] for r in rows])),
++               geom_counts={k:len(g) for k,(g,_) in groups.items()},rows=rows)
+diff --git a/src/agent_retarget/rua/author_continuation.py b/src/agent_retarget/rua/author_continuation.py
+index e4d9ed4..30d0713 100644
+--- a/src/agent_retarget/rua/author_continuation.py
++++ b/src/agent_retarget/rua/author_continuation.py
+@@ -37,24 +37,11 @@ def resume_validated_author(failed_author,*,feedback=None):
+         raise ValueError('Last author did not stop at a transport interruption')
+     latest=next(e for e in reversed(events) if e['record_type']=='provider.request.composition')
+-    validated=next((e for e in reversed(events) if e.get('tool_name')=='validate_model' and e.get('ok') and e.get('output',{}).get('diagnostics_complete')),None)
++    validated=next(e for e in reversed(events) if e.get('tool_name')=='validate_model' and e.get('ok') and e.get('output',{}).get('diagnostics_complete'))
+     sig=digest(ws/'model.py')
+-    if sig!=latest['model_sha256']:
+-        raise ValueError('The stopped author source differs from its last composed request')
+-    current_validated=bool(validated and validated['revision']==latest['revision'] and
+-        not any(e['turn']>validated['turn'] and e.get('revision')!=validated['revision'] for e in events if 'revision' in e))
+-    report=None
+-    if current_validated:
+-        report=bind(ws/'build/compile_report.json')
+-        if read(report).get('status')!='success':raise ValueError('No successful compiler result')
+-    else:
+-        # A terminal transport error can precede the author's first validation
+-        # or follow a fully committed code edit. Preserve that exact draft,
+-        # never claim a compiled result or consume a partial answer/tool call.
+-        if any(e.get('record_type') in ('provider.response.completed','provider.tool.completed')
+-               and e.get('turn',-1)>=latest['turn'] for e in events):
+-            raise ValueError('The interrupted decision has an unresolved completed tool or response')
+-        previous=next((e for e in reversed(events) if e.get('record_type')=='provider.tool.completed'),None)
+-        if previous is not None and (previous.get('revision')!=latest['revision'] or previous.get('turn',-1)>=latest['turn']):
+-            raise ValueError('The last completed draft tool has a different revision')
++    if (sig!=latest['model_sha256'] or validated['revision']!=latest['revision'] or
++        any(e['turn']>validated['turn'] and e.get('revision')!=validated['revision'] for e in events if 'revision' in e)):
++        raise ValueError('The last validated code and the stopped author revision differ')
++    report=bind(ws/'build/compile_report.json')
++    if read(report).get('status')!='success':raise ValueError('No successful compiler result')
+     remaining=vend['harness']['max_turns']-latest['turn']
+     if remaining<=0:raise ValueError('Previous author exhausted its allotted turns')
+@@ -62,8 +49,6 @@ def resume_validated_author(failed_author,*,feedback=None):
+     new['profile']=list(old['profile'])
+     new['profile'][new['profile'].index('--max-turns')+1]=str(remaining)
+-    refs={'failed_provider':failed_author,'event_trace':bind(trail),
+-          'original_inputs':bind(run/'approved_inputs/manifest.json')}
+-    if current_validated:
+-        refs.update(last_compiler_report=report,validated_urdf=bind(ws/'build/model.urdf'))
++    refs={'failed_provider':failed_author,'event_trace':bind(trail),'last_compiler_report':report,
++          'original_inputs':bind(run/'approved_inputs/manifest.json'),'validated_urdf':bind(ws/'build/model.urdf')}
+     if feedback: 
+         read(feedback); refs['installed_counterexample']=feedback
+@@ -78,9 +63,8 @@ def resume_validated_author(failed_author,*,feedback=None):
+         assets[path.relative_to(ws).as_posix()]=bind(path)
+     new['resume_assets']=assets
+-    new['notes']['author_continuation']=dict(original_run=rid,validated_revision=latest['revision'] if current_validated else None,
+-        validation_turn=validated['turn'] if current_validated else None,interrupted_turn=latest['turn'],remaining_turns=remaining,
+-        checkpoint_sha256=sig, stage=('retained validated code; independent installed-scene physics still required'
+-            if current_validated else 'retained committed author draft; no successful compiler or physical acceptance is asserted'),
+-        instruction='Continue the supplied exact author code and compare the source and existing pair evidence. Validate through the ordinary SDK tools and call finish_reconstruction only if justified. Retain all original constraints.')
++    new['notes']['author_continuation']=dict(original_run=rid,validated_revision=latest['revision'],
++        validation_turn=validated['turn'],interrupted_turn=latest['turn'],remaining_turns=remaining,
++        checkpoint_sha256=sig, stage='retained validated code; independent installed-scene physics still required',
++        instruction='Continue from the supplied validated model and compare the latest installed-pair evidence. Revalidate through the ordinary SDK tools and call finish_reconstruction only if justified. Retain all original constraints.')
+     obs=run/'upstream/image_observation/manifest.json'
+     if obs.is_file():
+diff --git a/src/agent_retarget/rua/functional_pair_author.py b/src/agent_retarget/rua/functional_pair_author.py
+index 8f908a8..a7b6fa4 100644
+--- a/src/agent_retarget/rua/functional_pair_author.py
++++ b/src/agent_retarget/rua/functional_pair_author.py
+@@ -127,36 +127,4 @@ def scene_pair_context(operation, source, object_id, finding):
+                 scope='Keep the released mating parts together. Revise the evidenced defective member and verify the complete installed pair at the source phases.'))
+ 
+-def stage_pair_inputs(workspace, files, signatures):
+-    """Expose the same sealed work order to the actual author execution."""
+-    import os, shutil
+-    from tempfile import NamedTemporaryFile
+-    root=workspace.root.resolve(strict=True)
+-    dest=root/'pair'
+-    if dest.is_symlink():
+-        raise ValueError('Unexpected author pair directory')
+-    dest.mkdir(exist_ok=True)
+-    staged={}
+-    for name,source in files.items():
+-        if not name.startswith('pair/') or Path(name).name!=name[5:]:
+-            raise ValueError('Invalid work-order local name')
+-        target=dest/Path(name).name
+-        expected=signatures[name]['sha256']
+-        if source.is_symlink() or digest(source)!=expected:
+-            raise ValueError('Work-order evidence changed: '+name)
+-        if not target.exists():
+-            with NamedTemporaryFile(dir=dest,delete=False) as tmp:
+-                pending=Path(tmp.name)
+-                try:
+-                    with source.open('rb') as original:shutil.copyfileobj(original,tmp,1024*1024)
+-                    tmp.flush()
+-                    if digest(pending)!=expected:raise ValueError('Work-order copy changed')
+-                    os.replace(pending,target)
+-                finally:pending.unlink(missing_ok=True)
+-        if target.is_symlink() or digest(target)!=expected:
+-            raise ValueError('Unexpected staged work-order evidence: '+name)
+-        staged[name]=target
+-    return staged
+-
+-
+ def stage_pair_meshes(workspace, files, signatures):
+     """Materialize the same work-order meshes for SDK code as for read_file."""
+@@ -220,7 +188,4 @@ def validate_native_assembly(urdf, output):
+                         raise ValueError(f'Authored texture leaves the compiled asset: {dependency}')
+                     paths.add(dependency)
+-    compiler_receipt=urdf.with_name('compile_report.json')
+-    if compiler_receipt.is_file():
+-        paths.add(compiler_receipt)
+     return materialize(urdf, {str(path): digest(path) for path in paths}, output)
+ 
+@@ -239,6 +204,5 @@ def attach_provider_evidence(module, packet):
+         def __init__(self,*args,**kwargs):
+             super().__init__(*args,**kwargs)
+-            staged=stage_pair_inputs(self.workspace,files,packet['files'])
+-            self.extra_readable_files.update(staged)
++            self.extra_readable_files.update(files)
+             if asset_index := stage_pair_meshes(self.workspace, files, packet['files']):
+                 self.extra_readable_files['pair/sdk_asset_paths.json']=asset_index
+diff --git a/src/agent_retarget/rua/prelude_construction.py b/src/agent_retarget/rua/prelude_construction.py
+index 1d7d933..674ee55 100644
+--- a/src/agent_retarget/rua/prelude_construction.py
++++ b/src/agent_retarget/rua/prelude_construction.py
+@@ -107,5 +107,7 @@ def missing_member_orders(operation, prepared, tracked, *, compiled=None):
+ 
+         stock = stock_origin(order)
+-        instructions = ('Use the observed donor and receiver geometry. Record untracked material motion in semantics.'
++        instructions = ('Bind a shared simple shape as independently movable stock inside the observed donor '
++                        f'{stock["reference"]}. Measure the donor in the actual compiled scene, then use '
++                        'register_scene_stock and verify containment after settlement.'
+                         if stock else 'Build and place the scoped member using its source frames, scale references '
+                         'and functional interfaces. Record unmeasured quantities as estimates. Keep original GT channels.')
+diff --git a/src/agent_retarget/rua/prelude_functional_verifier.py b/src/agent_retarget/rua/prelude_functional_verifier.py
+index 9c1eb5b..c5c3513 100644
+--- a/src/agent_retarget/rua/prelude_functional_verifier.py
++++ b/src/agent_retarget/rua/prelude_functional_verifier.py
+@@ -35,8 +35,7 @@ def relation_scope(operation, object_id, relations, frames):
+             raise ValueError(f'Relation {key} lacks a source-supported requirement. '
+                              f'Source-supported relations for {object_id}: {available}')
+-        # The source anchors describe why the relation was authored, not
+-        # every time at which that relation may be measured. A genuine
+-        # owner-chosen terminal frame or intervening interval is valid
+-        # evidence; frame membership and exact output binding remain checked.
++        anchors = row['requirement']['frames']
++        if not set(selected).intersection(anchors):
++            raise ValueError(f'Relation {key} needs one source anchor from {anchors}; received {selected}.')
+     return covered, selected
+ 
+@@ -48,6 +47,4 @@ def compiled_receipt(prepared, operation):
+ def measure_command(workspace, job, artifact, actual):
+     """Verify exact script, read-only snapshots, model and declared output."""
+-    # A command uses /result/name, while its sealed receipt stores name.
+-    artifact = artifact.removeprefix('/result/')
+     bench = CaseWorkbench(Path(workspace).resolve(strict=True), lambda: {}, lambda: {}, lambda: {})
+     request, scripts, command = bench.reviewed_command(job)
+@@ -92,23 +89,4 @@ def measure_command(workspace, job, artifact, actual):
+ 
+ 
+-
+-def repair_measurement(work, scene_handle, evidence):
+-    """Bind one existing owner-selected measurement to the actual repair parent."""
+-    from .prelude_semantic_handoff import SourceOperation
+-    if evidence is None:return None
+-    _, publication=work.current_installed_candidate(scene_handle)
+-    if publication is None:raise ValueError('Choose the exact installed scene used in the workbench measurement.')
+-    prepared=Path(publication['prepared'])
+-    operation=SourceOperation(publication['source_task_card'],publication['manifest'])
+-    workspace=Path(work.model_request()).resolve(strict=True).parents[2]
+-    executed=measure_command(workspace,evidence['job'],evidence['artifact'],compiled_receipt(prepared,operation))
+-    measurement=executed['measurements']
+-    # USDCraft's read_file consumes JSON/text. Numerical archives remain on
+-    # Prelude's workbench; send the relevant named measurement, not a giant array.
+-    if Path(measurement['path']).suffix.lower() not in ('.json','.txt','.md'):
+-        raise ValueError('Attach a small JSON or textual measurement from the same workbench job.')
+-    return measurement
+-
+-
+ def measured_output(reference, object_id, relation_ids, frames):
+     packet = read(reference)
+@@ -129,19 +107,4 @@ def measured_output(reference, object_id, relation_ids, frames):
+ 
+ 
+-def submission_scope(packet, job, artifact):
+-    # Read attribution from a sealed measured result. The existing consumer
+-    # still checks the same model, source relations, frames and measurements.
+-    if not isinstance(packet, dict) or packet.get('schema') != OUTPUT or not isinstance(packet.get('object_id'), str):
+-        return None
+-    checks = packet.get('checks')
+-    if (not isinstance(checks, list) or not checks
+-            or not all(isinstance(row, dict) and isinstance(row.get('relation_id'), str)
+-                       and type(row.get('frame')) is int for row in checks)):
+-        return None
+-    return dict(job=job, artifact=artifact, object_id=packet['object_id'],
+-                relation_ids=sorted({row['relation_id'] for row in checks}),
+-                source_frames=sorted({row['frame'] for row in checks}))
+-
+-
+ def seal(output, workspace, job, artifact, prepared, operation, source_id, object_id,
+          relation_ids, source_frames, prerequisites=()):
+diff --git a/src/agent_retarget/rua/prelude_measured_support.py b/src/agent_retarget/rua/prelude_measured_support.py
+index 52e3080..b7d272d 100644
+--- a/src/agent_retarget/rua/prelude_measured_support.py
++++ b/src/agent_retarget/rua/prelude_measured_support.py
+@@ -19,51 +19,20 @@ ROLE = 'calibrated_bearing_box'
+ 
+ def register(work, entity_id, loaded_object_ids, source_images, base_geom,
+-             top_centre_world_m, footprint_xy_m, reason, supersede_inferred_geom=None, *, scene_handle=None):
+-    """Register the owner's measured stationary support on the selected installed scene."""
++             top_centre_world_m, footprint_xy_m, reason, supersede_inferred_geom=None):
++    """Use a bound source card and a metric face chosen by the case owner."""
+     work.verify()
+-    source = work.source
+-    if scene_handle is not None:
+-        from agent_retarget.retarget.stage_source import load
+-        _, publication = work.current_installed_candidate(scene_handle)
+-        if not publication:
+-            raise ToolFeedbackError('Select the installed candidate used to measure this bearing.')
+-        source = load(publication['bundle'])
+-        prepared = Path(publication['prepared'])
+-        installed = {row['object_id']:row for row in read(bind(Path(source.scene)/'BINDINGS.json'))}
+-        tracked = read(bind(prepared/'BINDINGS.json'))
+-        if (source.original_source_id != work.source.original_source_id
+-                or publication['manifest'] != work.plan['manifest']
+-                or any(bind(Path(source.scene)/name)['sha256'] != bind(prepared/name)['sha256']
+-                       for name in ('model.mjb','INITIALIZATION.npz'))
+-                or any(installed.get(row['object_id'])!=row for row in tracked)):
+-            raise ValueError('The selected support parent differs from the installed scene.')
+-        # The reference publication contains only tracked members; the
+-        # installed-scene bindings also retain separately reconstructed context.
+-    scene = Path(source.scene)
++    scene = Path(work.source.scene)
+     operation = SourceOperation(work.plan['source_task_card'], work.plan['manifest'])
+     card = operation.card
+-    found = next((key for key, value in work.entities.items() if key == entity_id
+-                  or (value.get('card_entity') == entity_id and value.get('source_task_card') == operation.binding)), None)
+-    finding = work.entities.get(found, {})
+-    card_entity = finding.get('card_entity', entity_id if entity_id in scope_by_id(card) else None)
+-    if card_entity is not None:
+-        if (card_entity in work.source.meshes or not simple_support(card, card_entity)
+-                or scope_by_id(card).get(card_entity, {}).get('relevance') != 'fixed_physical'):
+-            raise ToolFeedbackError('Use a fixed, bearing-only source member; preserve tracked or operative geometry.')
+-    elif not (found and finding.get('hypothesis_origin') and finding.get('source_image_evidence') and finding.get('geometry_function')):
+-        raise ToolFeedbackError('Choose the existing source-observed stationary support hypothesis.')
+-    object_id = 'context_'+found if found else entity_id
+-    bindings = {row['object_id'] for row in read(bind(scene/'BINDINGS.json'))}
+-    aliases = {value.get('card_entity'): 'context_'+key for key,value in work.entities.items() if value.get('card_entity')}
+-    loaded = [oid if oid in bindings else aliases.get(oid, oid) for oid in loaded_object_ids]
+-    if not loaded or len(set(loaded))!=len(loaded) or not set(loaded)<=bindings:
+-        raise ToolFeedbackError('Choose the actual installed objects whose source bearing requires this support.')
+-    if card_entity is not None:
+-        relations = [row for row in card['scene_setup']['relations'] if row['kind']=='support'
+-                     and card_entity in (row['subject'], row['reference'])
+-                     and row['requirement']['authority'] in ('observed','inferred')]
+-        counterparts={row[key] for row in relations for key in ('subject','reference')}-{card_entity}
+-        if set(loaded)-{aliases.get(oid,oid) if oid not in bindings else oid for oid in counterparts}:
+-            raise ToolFeedbackError(f'Cite the loaded counterparts in the source support relations: {sorted(counterparts)}.')
++    if (entity_id in work.source.meshes or not simple_support(card, entity_id)
++            or scope_by_id(card).get(entity_id, {}).get('relevance') != 'fixed_physical'):
++        raise ToolFeedbackError('The measured box is for a fixed, bearing-only source member. '
++                                'Use the released asset or USDCraft for other geometry.')
++    relations = [row for row in card['scene_setup']['relations'] if row['kind'] == 'support'
++                 and entity_id in (row['subject'], row['reference'])
++                 and row['requirement']['authority'] in ('observed', 'inferred')]
++    counterparts = {row[key] for row in relations for key in ('subject', 'reference')} - {entity_id}
++    if not loaded_object_ids or set(loaded_object_ids) - counterparts:
++        raise ToolFeedbackError(f'Cite the loaded objects in the source support relations. Available: {sorted(counterparts)}.')
+     original = {row['image_handle']: row for row in work.records()
+                 if row.get('kind') in (None, 'original_calibrated_scene_view')}
+@@ -102,10 +71,10 @@ def register(work, entity_id, loaded_object_ids, source_images, base_geom,
+ 
+     scene_inputs = {name: bind(scene/name) for name in ('model.mjb', 'INITIALIZATION.npz', 'BINDINGS.json')}
+-    if object_id in bindings or entity_id in bindings:
++    if entity_id in {row['object_id'] for row in read(scene_inputs['BINDINGS.json'])}:
+         raise ToolFeedbackError('This support already has an installed member. Check that member before proposing a separate block.')
+     geometry = dict(top_centre_world_m=top.tolist(), footprint_xy_m=xy.tolist(),
+                     base_geom=base_geom, base_height_m=base['point_world_m'][2], height_m=height,
+                     supersede_inferred_geom=supersede_inferred_geom)
+-    identity = dict(card=operation.binding, entity=card_entity, object_id=object_id, loaded=sorted(loaded),
++    identity = dict(card=operation.binding, entity=entity_id, loaded=sorted(loaded_object_ids),
+                     scene=scene_inputs, geometry=geometry, source_images=images)
+     signature = hashlib.sha256(json.dumps(identity, sort_keys=True).encode()).hexdigest()[:20]
+@@ -116,23 +85,23 @@ def register(work, entity_id, loaded_object_ids, source_images, base_geom,
+         folder.mkdir(exist_ok=True)
+         evidence = folder/'BEARING_INPUTS.json'
++        dump(evidence, dict(identity, reason=reason, modelled_dimensions='Working height and minimal XY coverage, estimated from source.'))
+         box = folder/'box.obj'
+         trimesh.creation.box(extents=[*xy, height]).export(box)
+-        dump(evidence, dict(identity, mesh=bind(box), reason=reason,
+-                            modelled_dimensions='Working height and minimal XY coverage, estimated from source.'))
+         pose = np.eye(4)
+         pose[:3, 3] = top - [0, 0, height/2]
+-        member = dict(card=operation.binding, entity_id=card_entity) if card_entity else None
+-        record = dict(object_id=object_id, asset_id=handle, registration_accepted=True,
++        member = dict(card=operation.binding, entity_id=entity_id)
++        record = dict(object_id=entity_id, asset_id=handle, registration_accepted=True,
+                       geometry_scale=1., mesh_path=str(box), mesh_sha256=bind(box)['sha256'],
+-                      collision_paths=[str(box)], collision_sha256={str(box):bind(box)['sha256']},
+-                      scene_geometry_role=ROLE, environment_stationary=True, local_support=True,
++                      collision_paths=[str(box)], scene_geometry_role=ROLE, environment_stationary=True,
+                       initial_transform_world=pose.tolist(),
+-                      evidence=dict(calibrated_bearing_box=bind(evidence), **({'construction_member':member} if member else {})),
++                      evidence=dict(calibrated_bearing_box=bind(evidence), construction_member=member),
+                       parameter_status='Calibrated bearing height, estimated hidden block thickness and minimal required coverage')
+         dump(path, dict(selected=0, objects=[record]))
++        found = next((key for key, value in work.entities.items() if value.get('card_entity') == entity_id
++                      and value.get('source_task_card') == operation.binding), None)
+         if found is None:
+             found = 'entity_support_'+signature
+-            name = next(item['name'] for item in card['entities'] if item['id'] == card_entity)
+-            work.entities[found] = dict(entity=name, card_entity=card_entity, source_task_card=operation.binding,
++            name = next(item['name'] for item in card['entities'] if item['id'] == entity_id)
++            work.entities[found] = dict(entity=name, card_entity=entity_id, source_task_card=operation.binding,
+                                         role='fixed_physical', status='missing')
+         work.registrations[handle] = dict(bind(path), entity_handle=found, calibrated_bearing_box=True)
+@@ -142,30 +111,12 @@ def register(work, entity_id, loaded_object_ids, source_images, base_geom,
+ 
+ 
+-def verify_geometry(record):
++def verified_record(record, source_scene):
++    """Recheck the registration identity before the ordinary scene installation."""
+     evidence = read(record['evidence']['calibrated_bearing_box'])
+-    if record['object_id']!=evidence['object_id'] or record['scene_geometry_role']!=ROLE:
+-        raise ValueError('Measured bearing identity changed')
++    current = {name: bind(Path(source_scene)/name) for name in evidence['scene']}
++    if evidence['scene'] != current:
++        raise ValueError('Measured support belongs to another model or reset')
+     for observed in evidence['source_images']:
+-        if bind(observed['image']['path'])!=observed['image']:
++        if bind(observed['image']['path']) != observed['image']:
+             raise ValueError('Measured support source evidence changed')
+-    geometry=evidence['geometry'];top=np.asarray(geometry['top_centre_world_m'],float);xy=np.asarray(geometry['footprint_xy_m'],float);height=geometry['height_m']
+-    if (top.shape!=(3,) or xy.shape!=(2,) or not np.isfinite(np.r_[top,xy,height]).all()
+-            or np.any(xy<=0) or height<=0 or not np.isclose(top[2]-geometry['base_height_m'],height)):
+-        raise ValueError('Measured support geometry changed')
+-    pose=np.eye(4);pose[:3,3]=top-[0,0,height/2]
+-    mesh=bind(record['mesh_path'])
+-    if (mesh != evidence['mesh'] or record['geometry_scale'] != 1.
+-            or record['mesh_sha256']!=mesh['sha256'] or record['collision_paths']!=[mesh['path']]
+-            or record['collision_sha256']!={mesh['path']:mesh['sha256']}
+-            or not np.array_equal(np.asarray(record['initial_transform_world']),pose)):
+-        raise ValueError('Measured support mesh or placement differs from its registration')
+-    return evidence
+-
+-
+-def verified_record(record, source_scene):
+-    """Recheck the exact selected parent before ordinary scene installation."""
+-    evidence=verify_geometry(record)
+-    current={name:bind(Path(source_scene)/name) for name in evidence['scene']}
+-    if evidence['scene']!=current:
+-        raise ValueError('Measured support belongs to another model or reset')
+     return evidence['geometry']['supersede_inferred_geom']
+diff --git a/src/agent_retarget/rua/prelude_oakink_compile.py b/src/agent_retarget/rua/prelude_oakink_compile.py
+index 74662f4..75be8c5 100644
+--- a/src/agent_retarget/rua/prelude_oakink_compile.py
++++ b/src/agent_retarget/rua/prelude_oakink_compile.py
+@@ -98,5 +98,5 @@ def physical_asset(visual, cache, read_only_caches):
+ 
+ @timed("prelude.scene_compile")
+-def finish_source(root,source,args,motion,context,geometry,ids,meshes,assets,topology, *, input_root=None, registered_background=(), prior_native_prefixes=None, operation=None, prior_context_indices=None, scene_only=False, retained_physics=None):
++def finish_source(root,source,args,motion,context,geometry,ids,meshes,assets,topology, *, input_root=None, registered_background=(), prior_native_prefixes=None, operation=None, prior_context_indices=None, scene_only=False):
+     inputs = Path(input_root or root)
+     from agent_retarget.scene_init.assets import asset_inventory
+@@ -132,5 +132,5 @@ def finish_source(root,source,args,motion,context,geometry,ids,meshes,assets,top
+                            Settings(reuse_floor_for_coplanar_supports=scene_only),
+                            activate_hand_contacts=not scene_only, inferred_support_multiccd=True, registered_background=registered_background,
+-                           prior_native_prefixes=prior_native_prefixes, prior_context_indices=prior_context_indices, retained_physics=retained_physics)
++                           prior_native_prefixes=prior_native_prefixes, prior_context_indices=prior_context_indices)
+     if not result['prepared']:
+         raise ValueError('Scene needs an explicit mechanism: ' + str(result))
+diff --git a/src/agent_retarget/rua/prelude_scene_owner.py b/src/agent_retarget/rua/prelude_scene_owner.py
+index 4a6f220..52bf4fb 100644
+--- a/src/agent_retarget/rua/prelude_scene_owner.py
++++ b/src/agent_retarget/rua/prelude_scene_owner.py
+@@ -11,7 +11,7 @@ DECISION_HELP = (
+     'skills and the workbench. You choose the relevant functional checks. '
+     'Set scene_ready=true in review_completed_scene only when the selected scene and reset '
+-    'are ready for handoff: original/settled/delivered pose fidelity, actual working material interfaces, source-duration passive support, clearance and counterpart stability as relevant. Use the existing workbench capability checks; docked or directly driven motion alone does not prove the source functional interface. Use scene_ready=false to retain a partial conclusion and keep working. '
++    'are ready for handoff. Use scene_ready=false to retain a partial conclusion and keep working. '
+     'Failed or inconclusive experiments can be kept alongside that decision. '
+-    'Own the physical scene before handoff: all tracked objects and relevant background supports, their real functional geometry, feasible source paths, and passive initial/terminal poses. Do not leave known scene deficiencies for downstream. Reuse and adapt proven assets and their functional checks. When geometry needs repair, send a targeted author order or select another installed candidate. '
++    'When geometry needs repair, send a targeted author order or select another installed candidate. '
+     'Target-hand control and full source action execution belong downstream.'
+ )
+@@ -96,5 +96,5 @@ def sign(publication, output, *, owner_request, reason, checks=(), scene_ready=F
+     if checks:
+         from .prelude_semantic_handoff import SourceOperation
+-        from .prelude_functional_verifier import TASK_INPUTS, measure_command, seal, submission_scope
++        from .prelude_functional_verifier import TASK_INPUTS, measure_command, seal
+ 
+         operation = SourceOperation(source_card,publication['manifest']) if source_card else None
+@@ -104,26 +104,17 @@ def sign(publication, output, *, owner_request, reason, checks=(), scene_ready=F
+         folder = Path(output).parent/'evidence'
+         for i, entry in enumerate(checks):
+-            relations=entry.get('relation_ids') or []
+-            frames=entry.get('source_frames') or []
+-            if not relations:
+-                # Owner-provided frame labels on a generic diagnostic do not
+-                # turn it into a source-relation certificate.
++            if not entry.get('relation_ids') and not entry.get('source_frames'):
++                # Generic workbench receipts may contain arbitrary diagnostics,
++                # as long as the exact compiled inputs and output are recorded.
+                 item = measure_command(session,entry['job'],entry['artifact'],mounted)
+                 folder.mkdir(parents=True,exist_ok=True)
+                 path = folder/f'{i:03d}.json'
+-                dump(path,dict(execution=item,object_id=entry.get('object_id'),kind='owner_workbench_diagnostic',
+-                               **({'owner_source_frames':frames} if frames else {})))
++                dump(path,dict(execution=item,object_id=entry.get('object_id'),kind='owner_workbench_diagnostic'))
+                 ref = bind(path)
+             else:
+                 if not operation:
+-                    raise ToolFeedbackError('Use a generic workbench receipt without relation labels when no source card exists.')
+-                if not frames:
+-                    item=measure_command(session,entry['job'],entry['artifact'],mounted)
+-                    scope=submission_scope(read(item['measurements']),entry['job'],entry['artifact'])
+-                    if not scope or scope['object_id']!=entry['object_id'] or set(scope['relation_ids'])!=set(relations):
+-                        raise ToolFeedbackError('Use the returned scene_review_arguments for the measured relations and frames.')
+-                    frames=scope['source_frames']
++                    raise ToolFeedbackError('Use a generic workbench receipt without relation/frame labels when no source card exists.')
+                 ref = seal(folder/f'{i:03d}.json',session,entry['job'],entry['artifact'],prepared,operation,
+-                    source_id,entry['object_id'],relations,frames)
++                    source_id,entry['object_id'],entry['relation_ids'],entry['source_frames'])
+                 item = read(ref)['execution']
+             evidence.append(ref)
+diff --git a/src/agent_retarget/rua/prelude_stock_proxy.py b/src/agent_retarget/rua/prelude_stock_proxy.py
+index c3c8c03..1473a1c 100644
+--- a/src/agent_retarget/rua/prelude_stock_proxy.py
++++ b/src/agent_retarget/rua/prelude_stock_proxy.py
+@@ -43,24 +43,9 @@ def prepare_rows(scene, root, operation, object_id, donor_id, size_m, centres_do
+     from .prelude_semantic_handoff import asset_requirements
+ 
+-    requirements=asset_requirements(operation.card,object_id)
+-    origin = stock_origin(requirements, relation_id=origin_relation_id)
+-    if not reason.strip() or not source_frames or any(type(f)!=int or not 0<=f<len(operation.clock) for f in source_frames):
+-        raise ToolFeedbackError('Cite the source evidence and reason for the actual initial load estimate.')
+-    if origin is not None:
+-        if origin['reference']!=donor_id:
+-            raise ToolFeedbackError('The declared origin relation identifies a different donor; use the appropriate relation.')
+-        authority=origin['requirement']['authority'];relation=origin['id']
+-    else:
+-        if origin_relation_id is not None:
+-            raise ToolFeedbackError('That source containment relation does not identify the loose material origin.')
+-        # Older/weak cards often specify only the terminal receiving vessel.
+-        # The original scene owner already witnessed the cited frames. Keep
+-        # its explicit initial donor hypothesis as inferred evidence without
+-        # inventing or altering the source card or declaring task success.
+-        member=(requirements or {}).get('scene_member') or {}
+-        geometry=' '.join(member.get('geometry',())).lower().split()
+-        if not requirements or member.get('mode') not in ('moving_body','passive_body') or not set(geometry)&{'bulk','granular','granules','particles','population','loose'}:
+-            raise ToolFeedbackError('Use a source-established independently movable bulk material entity.')
+-        authority='inferred';relation=None
++    origin = stock_origin(asset_requirements(operation.card, object_id), relation_id=origin_relation_id)
++    if not origin or origin['reference'] != donor_id:
++        raise ToolFeedbackError('Choose the donor in the source-card containment relation for this object, and cite the evidence for the initial load.')
++    if not set(source_frames) & set(origin['requirement']['frames']) or not reason.strip():
++        raise ToolFeedbackError('Cite an observed source anchor for donor fill, dimensions and visible material.')
+     size = np.asarray(size_m, dtype=float)
+     centres = np.asarray(centres_donor_local_m, dtype=float)
+@@ -86,5 +71,5 @@ def prepare_rows(scene, root, operation, object_id, donor_id, size_m, centres_do
+     centres_world = centres @ data.xmat[donor.id].reshape(3, 3).T + data.xpos[donor.id]
+     payload = dict(source_card=operation.binding, object_id=object_id, donor_id=donor_id,
+-                   origin_relation=relation, origin_authority=authority,
++                   origin_relation=origin['id'], origin_authority=origin['requirement']['authority'],
+                    source_frames=sorted(set(source_frames)), reason=reason,
+                    parent_model=model_ref, parent_reset=reset_ref, parent_bindings=bindings_ref,
+@@ -147,11 +132,4 @@ def require_stock_parent(population, scene):
+     old_by_id = {row['object_id']: row for row in old}
+     new_by_id = {row['object_id']: row for row in new}
+-    donor=population['donor_id']
+-    if len(old_by_id)!=len(old) or len(new_by_id)!=len(new) or donor not in old_by_id or donor not in new_by_id:
+-        raise ToolFeedbackError('Loose-stock placement must identify the same unique installed donor.')
+-    # The prepared tracked-object view may omit separate background binding
+-    # metadata. The full installed scene has identical model/reset bytes.
+-    # Compare the exact physical donor row, not unrelated catalogue coverage.
+-    a,b=old_by_id[donor],new_by_id[donor]
+-    if a.get('body_name')!=b.get('body_name') or a.get('body_id')!=b.get('body_id'):
+-        raise ToolFeedbackError('Loose-stock placement must use the same installed donor body.')
++    if len(old_by_id) != len(old) or len(new_by_id) != len(new) or old_by_id != new_by_id:
++        raise ToolFeedbackError('Loose-stock placement must use the same installed donor binding.')
+diff --git a/src/agent_retarget/rua/prelude_usdcraft.py b/src/agent_retarget/rua/prelude_usdcraft.py
+index 4cad890..f7a6c63 100644
+--- a/src/agent_retarget/rua/prelude_usdcraft.py
++++ b/src/agent_retarget/rua/prelude_usdcraft.py
+@@ -161,36 +161,4 @@ def bind_compiled_generation(compiled, workspace, render, run_id, *, publication
+ 
+ 
+-
+-def _is_overview_relation(brief):
+-    # The overview is an observation, not a completed semantic work order.
+-    op=brief.get('operation_requirements') or {}
+-    return (bool(brief.get('source_scene_overview')) and not brief.get('source_task_card')
+-            and set(op)=={'entity','scene_context'} and op['entity']=={'roles':['receiver']}
+-            and set(op['scene_context'])=={'relations'} and len(op['scene_context']['relations'])==1
+-            and set(op['scene_context']['relations'][0])=={'kind','subject','reference'}
+-            and op['scene_context']['relations'][0]['kind'] in ('opening','containment'))
+-
+-
+-def _overview_relation(brief):
+-    from .prelude_delivery import bind,read
+-    scan=read(brief['source_scene_overview'])['value']
+-    link=brief['operation_requirements']['scene_context']['relations'][0]
+-    rows=[x for x in scan['construction_candidates'] if x['id']==link['subject']]
+-    if len(rows)!=1:
+-        raise ValueError('The proposed member is not unique in the source overview')
+-    row=rows[0]
+-    partner,=brief['measured_working_partners']
+-    basis=row['source_basis']
+-    if (row['name']!=brief['entity']['entity'] or row['kind']!=link['kind']
+-            or not row['counterpart_id']==link['reference']==partner['object_id']
+-            or basis['authority']!='observed' or row['frame'] not in basis['frames']
+-            or row['frame']!=brief['reference_view']['frame_index']
+-            or row['target_box']!=brief['reference_view']['raw_box_xyxy']
+-            or row['function'] not in brief['entity']['requirements']
+-            or basis['statement'] not in brief['entity']['requirements']
+-            or bind(partner['mesh']['path'])!=partner['mesh']):
+-        raise ValueError('Early asset relationship disagrees with the observed pair')
+-    return row
+-
+ def generation_prompt(brief):
+     """Project the reviewed task onto the single subject accepted by Generation."""
+@@ -205,12 +173,4 @@ def generation_prompt(brief):
+         'Compiled asset checks': list(entity['validation']),
+     }
+-    if _is_overview_relation(brief):
+-        row=_overview_relation(brief)
+-        sections['Task use']=[row['function']]
+-        sections['Source pair before final assembly']=[
+-            f"F{row['frame']}: {row['id']} / {row['counterpart_id']} ({row['kind']}). "
+-            "Build only the selected subject. Keep its counterpart separate. "
+-            "Containment can describe the payload or its container. Follow the observed role."]
+-        operation={}
+     if operation:
+         asset=operation['entity']
+@@ -542,10 +502,5 @@ class USDCraftGeneration:
+         prompt = author_prompt(generation_prompt(specification), detail_policy)
+         opening_probe = specification.get('author_opening_probe_v1') is True and is_applicable(specification)
+-        if opening_probe and _is_overview_relation(specification):
+-            prompt += ('\nIf the subject supplies the opening, use run_tests and inspect_compiled_opening '
+-                       'on the compiled asset with the named counterpart. Verify usable depth, clearance '
+-                       'and support. For an insert or payload preserve its own shape, mobility and fit, '
+-                       'and leave containment in the partner to scene verification.')
+-        elif opening_probe:
++        if opening_probe:
+             prompt += ('\nUse your native run_tests to check the named working opening, support and useful posed clearance. '
+                        'A silhouette or whole-asset bounding box cannot establish an open cavity. Next, '
+@@ -571,12 +526,8 @@ class USDCraftGeneration:
+             effective['reasoning_effort'] = EFFORT
+         if self.route:effective['account_route']=self.route
+-        from .generation_continuation import semantic_key
+-        order=dict(**({} if legacy else {'reasoning_effort':EFFORT}),prompt=prompt,image=brief['image'],label=label,reference_view=specification.get('reference_view'),
++        return dict(**({} if legacy else {'reasoning_effort':EFFORT}),prompt=prompt,image=brief['image'],label=label,reference_view=specification.get('reference_view'),
+                     **({'detail_policy':detail_policy} if detail_policy else {}),
+                     source_task_card=specification.get('source_task_card'),
+-                    dispatch_key=hashlib.sha256(json.dumps(effective,sort_keys=True).encode()).hexdigest(),
+-                    execution_identity=effective)
+-        order['semantic_key']=semantic_key(order)
+-        return order
++                    dispatch_key=hashlib.sha256(json.dumps(effective,sort_keys=True).encode()).hexdigest())
+ 
+     def _compiled(self, result, workspace):
+@@ -587,71 +538,18 @@ class USDCraftGeneration:
+ 
+     def recover_compiled(self, brief_path, workspace):
+-        """Recover a completed exact order, or continue a proven interrupted author."""
+-        from .generation_continuation import qualify_interruption, terminal_author, verify_request
+-        from .prelude_delivery import bind, read
+-
++        """Recover a completed author result using only local compile/render work."""
+         prior=workspace/'GENERATION_INPUT.json'
+-        if not prior.is_file() or not (workspace/'author.json').is_file():
+-            raise InfrastructureToolError('Prior Generation attempt has no terminal author evidence')
++        author=workspace/'author.json'
++        if not prior.is_file() or not author.is_file():
++            raise InfrastructureToolError('Prior Generation attempt has no recoverable author result')
+         recorded=json.loads(prior.read_text())
+-        current=self._inputs(brief_path,legacy='reasoning_effort' not in recorded,
++        request=self._inputs(brief_path,legacy='reasoning_effort' not in recorded,
+                              detail_policy=recorded.get('detail_policy'))
+-        verify_request(brief_path,workspace,current)
+-        attempt=workspace
+-        inherited=None
+-        chain=workspace/'author_continuations'
+-        # One explicit monotonic successor of each accepted terminal boundary.
+-        # A missing/unknown successor result is not permission to dispatch again.
+-        for expected, child in enumerate(sorted(chain.glob('attempt_*')),1):
+-            if child.name!=f'attempt_{expected:03d}' or not (child/'CONTINUATION.json').is_file() or not (child/'author.json').is_file():
+-                raise InfrastructureToolError('Generation continuation has unresolved or missing terminal evidence')
+-            packet_ref=bind(child/'CONTINUATION.json')
+-            packet=read(packet_ref)
+-            proof=qualify_interruption(brief_path,workspace,attempt,current,self.checkout,self.provider,inherited=inherited)
+-            if packet!=proof:
+-                raise InfrastructureToolError('Retained Generation continuation chain changed')
+-            attempt=child
+-            verify_request(brief_path,attempt,current)
+-            child_result,_=terminal_author(child/'author.json',self.checkout,self.provider)
+-            if child_result.get('run_id')!=packet['successor_run']:
+-                raise InfrastructureToolError('Generation continuation child is not its original dispatched run')
+-            inherited=dict(packet,receipt=packet_ref)
+-        author=attempt/'author.json'
+-        result,_=terminal_author(author,self.checkout,self.provider)
+-        if result.get('status')=='generation_ready':
+-            return self._recover_completed_result(result,attempt,author)
+-        try:
+-            packet=qualify_interruption(brief_path,workspace,attempt,current,self.checkout,self.provider,inherited=inherited)
+-        except (OSError,ValueError,KeyError,TypeError) as exc:
+-            raise InfrastructureToolError('Retained Generation is not eligible for automatic continuation: '+str(exc)) from exc
+-        chain.mkdir(exist_ok=True)
+-        successor=chain/f'attempt_{len(list(chain.glob("attempt_*")))+1:03d}'
+-        successor.mkdir()
+-        dump(successor/'CONTINUATION.json',packet)
+-        dump(successor/'GENERATION_INPUT.json',current)
+-        env=self.environment
+-        import os
+-        try:
+-            self.environment=dict(os.environ if env is None else env,
+-                DEX_USDCRAFT_GENERATION_CONTINUATION=str((successor/'CONTINUATION.json').resolve()),
+-                DEX_USDCRAFT_GENERATION_CONTINUATION_SHA256=digest(successor/'CONTINUATION.json'))
+-            # Preserve the exact original opening capability rather than
+-            # changing author tools when upgrading the execution launcher.
+-            if 'compiled_opening_probe' in current['execution_identity']:
+-                self.environment.update(DEX_USDCRAFT_GENERATION_OPENING_BRIEF=str(brief_path.resolve()),
+-                    DEX_USDCRAFT_GENERATION_OPENING_BRIEF_SHA256=digest(brief_path))
+-            record_dispatch('usdcraft_generation_continuation',digest(successor/'CONTINUATION.json'))
+-            result=self._invoke(['generation',current['prompt'],'--image',current['image']['path'],'--model',self.model,
+-                        '--reasoning',current['reasoning_effort'],'--api-style','responses','--label',current['label'],
+-                        '--repo-root',str(self.checkout),'--timeout',str(self.timeout_s),'--keep-workspace','--json'],successor,'author')
+-        finally:
+-            self.environment=env
+-        if result.get('run_id')!=packet['successor_run']:
+-            raise InfrastructureToolError('Generation continuation returned a different vendor run')
+-        info=self._compiled(result,successor)
+-        self._remember(successor/'LOCAL_COMPILED.json',successor/'author.json',info)
+-        return info
+-
+-    def _recover_completed_result(self,result,workspace,author):
++        # Legacy requests pinned these exact fields before the accounting key existed.
++        keys=('prompt','image','source_task_card','reference_view')
++        if (recorded.get('reasoning_effort')!=request.get('reasoning_effort') or any(recorded.get(key)!=request[key] for key in keys)
++                or recorded.get('dispatch_key',request['dispatch_key'])!=request['dispatch_key']):
++            raise InfrastructureToolError('Retained Generation request differs from the current brief')
++        result=generation_response(author,self.checkout,self.provider)
+         if result.get('status')!='generation_ready':
+             raise InfrastructureToolError('Prior Generation has no completed asset to recover')
+@@ -684,15 +582,9 @@ class USDCraftGeneration:
+ 
+     def _reuse(self, inputs, workspace):
+-        from .generation_continuation import semantic_request, verify_request, terminal_author
+         for path in sorted(workspace.parent.glob('*/GENERATION_INPUT.json')):
+-            if path.parent==workspace or semantic_request(json.loads(path.read_text()))!=semantic_request(inputs):
++            if path.parent==workspace or json.loads(path.read_text()).get('dispatch_key')!=inputs['dispatch_key']:
+                 continue
+-            verify_request(workspace.parent/'BRIEF.json',path.parent,inputs)
+             publication=path.parent/'GENERATION.json'
+             if not publication.is_file():
+-                if (path.parent/'author.json').is_file():
+-                    # Use its own claim and exact original terminal proof,
+-                    # never open a second author for the same semantic order.
+-                    return self(workspace.parent/'BRIEF.json',path.parent)
+                 raise InfrastructureToolError('An equivalent Generation attempt already exists; recover its result or revise the brief')
+             record=json.loads(publication.read_text())
+@@ -726,11 +618,5 @@ class USDCraftGeneration:
+         # Check the shared stage before committing a new author request.
+         retained=self._reuse(inputs,workspace)
+-        if request_file.is_file():
+-            from .generation_continuation import verify_request
+-            prior=verify_request(brief_path,workspace,inputs)
+-            if prior['dispatch_key']!=inputs['dispatch_key']:
+-                raise InfrastructureToolError('An original Generation dispatch has no terminal evidence; preserve its exact identity rather than redispatch')
+-        else:
+-            dump(request_file,inputs)
++        dump(workspace/'GENERATION_INPUT.json',inputs)
+         if retained is not None:
+             return retained
+diff --git a/src/agent_retarget/rua/scene_asset_patch.py b/src/agent_retarget/rua/scene_asset_patch.py
+index ac769bf..15f5048 100644
+--- a/src/agent_retarget/rua/scene_asset_patch.py
++++ b/src/agent_retarget/rua/scene_asset_patch.py
+@@ -32,12 +32,4 @@ def visual_fitting_asset(work, asset_id):
+ 
+     asset = work.assets[asset_id]
+-    if asset.get('template_only') and asset.get('asset_namespace') == 'signed_prelude_templates':
+-        native = asset.get('usdcraft_native', {})
+-        paths = {asset['mesh_path'], *native.get('input_sha256', {})}
+-        if native.get('path'):
+-            paths.add(native['path'])
+-        if any(not Path(path).is_file() for path in paths):
+-            raise ToolFeedbackError('The retained optional library template has unavailable files. '
+-                                    'Use query_assets for an available equivalent or the current authored asset.')
+     if not asset.get('collision_only_parent') or not asset_id.startswith('usdcraft_mesh_'):
+         return asset
+@@ -144,5 +136,5 @@ def published_generation_parent(work, asset):
+ 
+ 
+-def request_patch(work, object_id, registration, image_handle, up_axis, front_axis, reason, *, repair_scope=None, measurement=None):
++def request_patch(work, object_id, registration, image_handle, up_axis, front_axis, reason, *, repair_scope=None):
+     """Ask USDCraft to amend its own published asset using the source evidence."""
+     from agent_retarget.common import verified_digest
+@@ -186,7 +178,4 @@ def request_patch(work, object_id, registration, image_handle, up_axis, front_ax
+         raise ValueError('The published USDCraft model source changed.')
+     files['pair/parent_model.py'] = code
+-    if measurement is not None:
+-        if bind(measurement['path'])!=measurement:raise ValueError('Repair measurement changed.')
+-        files['pair/installed_measurement'+Path(measurement['path']).suffix.lower()]=measurement
+     context = dict(order=operation.binding, source=work.source.original_source_id, target=object_id,
+                    profile=PROFILE, files=files, notes=dict(
+@@ -196,6 +185,4 @@ def request_patch(work, object_id, registration, image_handle, up_axis, front_ax
+                        parent_registration=registration,
+                        defect_and_expected_function=reason))
+-    if measurement is not None:
+-        context['notes']['installed_measurement']='pair/installed_measurement'+Path(measurement['path']).suffix.lower()
+     config = {**work.cfg['usdcraft_generation'],
+               'command': [str(Path(__file__).resolve().parents[3]/'usdcraft_pair_provider')]}
+diff --git a/src/agent_retarget/rua/scene_builder_progress.py b/src/agent_retarget/rua/scene_builder_progress.py
+index 37bce39..1fc228c 100644
+--- a/src/agent_retarget/rua/scene_builder_progress.py
++++ b/src/agent_retarget/rua/scene_builder_progress.py
+@@ -34,8 +34,4 @@ def evidence(work):
+     proof = set()
+     for row in work.assets.values():
+-        # A library search adds a reusable template, not work authored for
+-        # this scene. Its donor workspace can be retired independently.
+-        if row.get('template_only') and row.get('asset_namespace') == 'signed_prelude_templates':
+-            continue
+         if row.get('usdcraft_native') or row.get('compiled_sha256'):
+             ref = row.get('mesh_path')
+@@ -79,26 +75,2 @@ def grant(work, batch_rounds):
+     work.save()
+     return result
+-
+-def continue_owner(work, session, batch_rounds):
+-    """A batch is a scheduling unit, not a scientific work limit.
+-
+-    The original role has not returned a terminal accepted result and has
+-    a committed program at this logical boundary. Preserve its scientific
+-    checks and the ordinary session's no-actionable-work/transport exits.
+-    No claim that a new asset or physical improvement has been obtained.
+-    """
+-    session=Path(session)
+-    state=json.loads((session/'SESSION.json').read_bytes())
+-    if state.get('stage')!='reference.scene_completion' or state.get('status')!='running' or not state.get('rounds'):
+-        return None
+-    n=len(state['rounds'])
+-    result=session/f'round_{n-1:03d}'/'program/RESULT.json'
+-    if not result.is_file() or json.loads(result.read_bytes())!=state['rounds'][-1]['execution'] or (session/f'round_{n:03d}').exists():
+-        return None
+-    key=['owner_loop_continuation',verified_digest(session/'SESSION.json')]
+-    if any(key in row.get('progress',[]) for row in work.builder_round_grants):
+-        return None
+-    receipt=dict(rounds=batch_rounds,progress=[key])
+-    work.builder_round_grants.append(receipt)
+-    work.save()
+-    return receipt
+diff --git a/src/agent_retarget/rua/strong_semantic_evidence.py b/src/agent_retarget/rua/strong_semantic_evidence.py
+index 510ec87..38e38a5 100644
+--- a/src/agent_retarget/rua/strong_semantic_evidence.py
++++ b/src/agent_retarget/rua/strong_semantic_evidence.py
+@@ -21,5 +21,4 @@ def revision_numbers(output, configured, adaptive):
+     history = []
+     i = 0
+-    seen = set()
+     while stale < 5:
+         yield i
+@@ -39,16 +38,6 @@ def revision_numbers(output, configured, adaptive):
+         if improved:
+             best = score
+-        # The count can stay constant while the owner is correcting different
+-        # entities. Only an already seen candidate, evidence and failure repeat.
+-        from hashlib import sha256
+-        card = output/f'02_card_{i:02d}.json'
+-        authored = json.loads(card.read_bytes()) if card.is_file() else {}
+-        fingerprint = sha256(json.dumps([authored.get('value'), authored.get('image_sha256'),
+-            issues if gaps.is_file() or val.is_file() else [], score],
+-            sort_keys=True, separators=(',', ':')).encode()).hexdigest()
+-        repeated = fingerprint in seen
+-        seen.add(fingerprint)
+-        stale = stale+1 if repeated and not improved else 0
+-        history.append(dict(round=i,score=list(score),improved=improved,consecutive_without_improvement=stale, repeated_state=repeated, fingerprint=fingerprint))
++        stale = 0 if improved else stale+1
++        history.append(dict(round=i,score=list(score),improved=improved,consecutive_without_improvement=stale))
+         dump(output/'SEMANTIC_PROGRESS.json',dict(history=history,stop_after_stale=5,stalled=stale>=5))
+         i+=1
+diff --git a/src/agent_retarget/scene_init/assets.py b/src/agent_retarget/scene_init/assets.py
+index 7b8c5e3..c16caeb 100644
+--- a/src/agent_retarget/scene_init/assets.py
++++ b/src/agent_retarget/scene_init/assets.py
+@@ -81,9 +81,4 @@ def _unspecified_contact_defaults(spec, path, record):
+             continue
+         for field, value in defaults.items():
+-            if field == 'friction' and geom.name in ((record.get('evidence') or {}).get('native') or {}).get('authored_physics',{}).get('geoms',{}):
+-                # The author specified sliding only. Retain ordinary platform
+-                # torsion and rolling defaults when not otherwise declared.
+-                geom.friction[1:]=value[1:]
+-                continue
+             if field not in explicit.get(geom.name, {}):
+                 setattr(geom, field, value)
+diff --git a/src/agent_retarget/scene_init/authored_contacts.py b/src/agent_retarget/scene_init/authored_contacts.py
+index a2766b8..bb54a41 100644
+--- a/src/agent_retarget/scene_init/authored_contacts.py
++++ b/src/agent_retarget/scene_init/authored_contacts.py
+@@ -72,13 +72,7 @@ def verify_native_contacts(native, model, installed_meshes, body_mapping, bindin
+             # Native attachment sets task contact parameters separately. Geometry is
+             # compared in the local body frame, independently of the registered pose.
+-            # MuJoCo may reproduce the local mesh center with sub-micron
+-            # roundoff when the identical mesh is compiled into a larger model.
+-            # Keep the exact mesh byte/vertex checks below. Primitive placement
+-            # and all other geometry comparisons retain their existing limits.
+-            mesh = authored.geom_type[src] == mujoco.mjtGeom.mjGEOM_MESH
+-            position_atol = 1e-7 if mesh else 1e-8
+             if (model.geom_type[dst] != authored.geom_type[src]
+                     or not np.allclose(model.geom_size[dst], authored.geom_size[src], rtol=1e-6, atol=1e-8)
+-                    or not np.allclose(model.geom_pos[dst], authored.geom_pos[src], rtol=1e-6, atol=position_atol)
++                    or not np.allclose(model.geom_pos[dst], authored.geom_pos[src], rtol=1e-6, atol=1e-8)
+                     or 1 - abs(float(model.geom_quat[dst] @ authored.geom_quat[src])) > 1e-10):
+                 raise ValueError('USDCraft installed contact shape or local frame changed: ' + geom_name)
+diff --git a/src/agent_retarget/scene_init/background.py b/src/agent_retarget/scene_init/background.py
+index 5938a81..fe9e731 100644
+--- a/src/agent_retarget/scene_init/background.py
++++ b/src/agent_retarget/scene_init/background.py
+@@ -85,8 +85,4 @@ def _selected_context_placement(binding, candidate, placement):
+ def validate_registration(record,existing_ids):
+     if not record.get('registration_accepted'):raise ValueError('Unverified background registration')
+-    if record.get('scene_geometry_role')=='calibrated_bearing_box':
+-        from agent_retarget.rua.prelude_measured_support import verify_geometry
+-        verify_geometry(record)
+-        if not fixed_environment(record):raise ValueError('Measured stationary bearing must remain fixed.')
+     if record['object_id'] in existing_ids:raise ValueError('Background identity collides with source')
+     if record.get('geometry_scale')!=1.:raise ValueError('Registered metric mesh must use unit runtime scaling')
+diff --git a/src/agent_retarget/scene_init/context_revision.py b/src/agent_retarget/scene_init/context_revision.py
+index 1a23b54..a43da63 100644
+--- a/src/agent_retarget/scene_init/context_revision.py
++++ b/src/agent_retarget/scene_init/context_revision.py
+@@ -5,5 +5,4 @@ shared host adapter for RUA1 scene completion, not another scene/IK pipeline.
+ """
+ from pathlib import Path
+-import hashlib
+ import json,time
+ import numpy as np
+@@ -11,12 +10,4 @@ from agent_retarget.common import digest,dump
+ 
+ 
+-def _retained_parent_inputs(record, old):
+-    # Original-source evidence is still referenced by the successor descriptor,
+-    # even when a receipt was originally stored beside the parent model.
+-    original = {Path(path).resolve() for path in record.get('original_inputs', {}).values()}
+-    return {path: checksum for path, checksum in record['input_sha256'].items()
+-            if not Path(path).is_relative_to(old) or Path(path).resolve() in original}
+-
+-
+ def bind_compiled_cell_components(components, parts, certificate, cell_ref, identity, tolerance):
+     """Bind actual body-frame cells to the original exact production certificate."""
+@@ -453,5 +444,5 @@ def replace_collisions(source,source_plan,providers,output):
+     key={'dex-annotated-preparation-v1':'annotated_preparation','dex-original-preparation-v1':'original_preparation'}.get(schema)
+     if key is None:raise ValueError('No original-scene descriptor adapter for collision revision')
+-    descriptor['scene']=str(scene);descriptor['input_sha256']=_retained_parent_inputs(descriptor,old)
++    descriptor['scene']=str(scene);descriptor['input_sha256']={p:h for p,h in descriptor['input_sha256'].items() if not Path(p).is_relative_to(old)}
+     descriptor['input_sha256'].update({str(p):digest(p) for p in scene.iterdir() if p.is_file()})
+     desc=output/'SOURCE_PREPARATION.json';dump(desc,descriptor)
+@@ -611,16 +602,5 @@ def _append_native_context(source,registrations,scene,cfg,appearance_orders=()):
+     removed=[]
+     selected=getattr(source,'superseded_support',None)
+-    replaced_default_floor = selected == 'floor'
+-    if replaced_default_floor:
+-        prior=json.loads((old/'RECONSTRUCTED_BACKGROUND.json').read_text())['objects']
+-        fixed_observed=[row for row in prior if row.get('registration_accepted') is True
+-                        and row.get('owner_fixed_placement') is True
+-                        and row.get('scene_geometry_role')=='observed_working_surface']
+-        floor=original.geom('floor')
+-        if ((old/'ARENA_GROUND.json').exists() or not fixed_observed or floor.bodyid[0]!=0
+-                or int(floor.type[0])!=int(mujoco.mjtGeom.mjGEOM_PLANE)
+-                or not (original.geom_contype[floor.id] or original.geom_conaffinity[floor.id])):
+-            raise ValueError('Only the active uncalibrated default world plane with an installed observed fixed working surface can be superseded.')
+-    elif selected:
++    if selected:
+         targets=[(i,geom) for i,geom in enumerate(inferred) if geom.name==selected]
+         if len(targets)!=1:
+@@ -631,5 +611,5 @@ def _append_native_context(source,registrations,scene,cfg,appearance_orders=()):
+             raise ValueError('Only an inferred fixed world cylinder can be superseded by name.')
+         spec.delete(geom);removed.append(selected)
+-    elif any(r.get('scene_geometry_role')=='observed_working_surface' and not r.get('local_support') for r in appended):
++    elif any(r.get('scene_geometry_role')=='observed_working_surface' for r in appended):
+         for geom in inferred:
+             removed.append(geom.name);spec.delete(geom)
+@@ -645,26 +625,11 @@ def _append_native_context(source,registrations,scene,cfg,appearance_orders=()):
+     revised_colliders = {name for _, names in updated.values() for name in names}
+     for geom in spec.geoms:
+-        if (not geom.name or geom.name in revised_colliders
+-                or mujoco.mj_name2id(original,mujoco.mjtObj.mjOBJ_GEOM,geom.name)<0):
+-            continue
+-        parent=original.geom(geom.name).id
+-        if int(geom.type)!=int(original.geom_type[parent]):
+-            raise ValueError('Unchanged context geom type differs from its original MJB')
+-        # MjSpec.to_xml serializes numeric literals at short precision. Restore
+-        # the exact already-installed primitive size and local transform from
+-        # the signed MJB, rather than treating roundoff as an author change.
+-        if geom.type in (mujoco.mjtGeom.mjGEOM_PLANE,mujoco.mjtGeom.mjGEOM_CYLINDER,
+-                         mujoco.mjtGeom.mjGEOM_BOX,mujoco.mjtGeom.mjGEOM_SPHERE,
+-                         mujoco.mjtGeom.mjGEOM_CAPSULE,mujoco.mjtGeom.mjGEOM_ELLIPSOID):
++        if (geom.name and geom.name not in revised_colliders
++                and mujoco.mj_name2id(original, mujoco.mjtObj.mjOBJ_GEOM, geom.name) >= 0
++                and geom.type in (mujoco.mjtGeom.mjGEOM_PLANE,mujoco.mjtGeom.mjGEOM_CYLINDER)):
++            parent=original.geom(geom.name).id
+             geom.pos=original.geom_pos[parent].copy()
+             geom.quat=original.geom_quat[parent].copy()
+             geom.size=original.geom_size[parent].copy()
+-        for field in ('friction','solref','solimp'):
+-            setattr(geom,field,getattr(original,'geom_'+field)[parent].copy())
+-        for field in ('solmix','margin','gap','condim','priority','contype','conaffinity','group'):
+-            setattr(geom,field,getattr(original,'geom_'+field)[parent].item())
+-    if replaced_default_floor:
+-        geom=spec.geom('floor')
+-        geom.contype=0;geom.conaffinity=0
+     for actuator in spec.actuators:
+         actuator.ctrlrange=original.actuator_ctrlrange[original.actuator(actuator.name).id].copy()
+@@ -719,10 +684,5 @@ def _append_native_context(source,registrations,scene,cfg,appearance_orders=()):
+     current = [row for row in previous if row['object_id'] not in updated] + registrations
+     dump(scene/'RECONSTRUCTED_BACKGROUND.json',dict(objects=current,original_task_objects=list(map(str,source.motion['object_ids'])),original_task_reference_unchanged=True,estimated_props_not_task_targets=True))
+-    if replaced_default_floor:
+-        supports=json.loads((old/'SUPPORTS.json').read_text())
+-        supports['superseded_default_world_plane']=dict(geom='floor',
+-            observed_fixed_objects=[row['object_id'] for row in fixed_observed])
+-        dump(scene/'SUPPORTS.json',supports)
+-    elif selected:
++    if selected:
+         supports=json.loads((old/'SUPPORTS.json').read_text())
+         if len(supports['disks'])!=len(inferred):
+@@ -782,5 +742,5 @@ def _publish_scene_plan(source,source_plan,scene,output,appearance_orders=()):
+     original_record=json.loads(source.manifest.read_text())
+     if original_record.get('schema')=='dex-annotated-preparation-v1':
+-        descriptor=dict(original_record,scene=str(scene),input_sha256={**_retained_parent_inputs(original_record,old),**{str(p):digest(p) for p in all_files}})
++        descriptor=dict(original_record,scene=str(scene),input_sha256={**{p:h for p,h in original_record['input_sha256'].items() if not Path(p).is_relative_to(old)},**{str(p):digest(p) for p in all_files}})
+         key='annotated_preparation'
+     elif source.dataset=='OakInk2' and hasattr(source,'storage'):
+@@ -806,81 +766,5 @@ def _publish_scene_plan(source,source_plan,scene,output,appearance_orders=()):
+ 
+ 
+-def _install_passive_joint_friction(model, scene, request, old_model):
+-    """Install the owner's named, bounded passive joint parameters on an exact scene."""
+-    import mujoco
+-    from xml.etree import ElementTree as ET
+-    from .background import write_compiled_membership, verify_derived_source_geometry
+-
+-    record = request['parameters']
+-    bindings = json.loads((scene/'BINDINGS.json').read_bytes())
+-    binding = next((row for row in bindings if row['object_id'] == record['object_id']), None)
+-    if not binding or model.nu:
+-        raise ValueError('Select a bound object in the compiled object-only scene.')
+-    body = model.body(binding['body_name']).id
+-    if not model.body_parentid[body]:
+-        raise ValueError('Select a passive internal mechanism member.')
+-    parameters = record['joints']
+-    if not parameters:
+-        raise ValueError('Choose named passive joints to revise.')
+-    tree = ET.parse(scene/'scene.xml')
+-    # Work on the published scene copy only. The binary preserves every
+-    # other compiled channel exactly; the XML carries the same parameters
+-    # into the normal hand attachment and future native scene assembly.
+-    before = {}
+-    for name, fields in parameters.items():
+-        index = mujoco.mj_name2id(model,mujoco.mjtObj.mjOBJ_JOINT,name)
+-        if (index < 0 or model.jnt_bodyid[index] != body
+-                or model.jnt_type[index] not in (mujoco.mjtJoint.mjJNT_HINGE,
+-                    mujoco.mjtJoint.mjJNT_SLIDE,mujoco.mjtJoint.mjJNT_BALL)):
+-            raise ValueError('Choose a named internal joint on the selected member: '+name)
+-        if set(fields) != {'frictionloss','solreffriction','solimpfriction'}:
+-            raise ValueError('Supply the complete requested friction parameters for '+name)
+-        loss = float(fields['frictionloss'])
+-        ref = np.asarray(fields['solreffriction'],float)
+-        imp = np.asarray(fields['solimpfriction'],float)
+-        if (ref.shape != (2,) or imp.shape != (5,) or not np.isfinite(np.r_[loss,ref,imp]).all()
+-                or loss<0 or not (np.all(ref>0) or np.all(ref<=0))
+-                or not (0 <= imp[0] <= imp[1] <= 1 and imp[2]>=0 and 0<=imp[3]<=1 and imp[4]>=1)):
+-            raise ValueError('Invalid passive MuJoCo friction parameters for '+name)
+-        count=3 if model.jnt_type[index]==mujoco.mjtJoint.mjJNT_BALL else 1
+-        start=int(model.jnt_dofadr[index]);dofs=slice(start,start+count)
+-        before[name] = dict(frictionloss=model.dof_frictionloss[dofs].tolist(),
+-                            solreffriction=model.dof_solref[dofs].tolist(),
+-                            solimpfriction=model.dof_solimp[dofs].tolist())
+-        item = next((joint for joint in tree.getroot().iter('joint') if joint.get('name')==name), None)
+-        if item is None:
+-            raise ValueError('The installed XML has no matching passive joint '+name)
+-        item.set('frictionloss',repr(loss))
+-        item.set('solreffriction',' '.join(repr(float(v)) for v in ref))
+-        item.set('solimpfriction',' '.join(repr(float(v)) for v in imp))
+-        model.dof_frictionloss[dofs]=loss
+-        model.dof_solref[dofs]=ref
+-        model.dof_solimp[dofs]=imp
+-    tree.write(scene/'scene.xml', encoding='unicode')
+-    mujoco.mj_saveModel(model,str(scene/'model.mjb'))
+-    model_sha=digest(scene/'model.mjb')
+-    assets=json.loads((scene/'ASSETS.json').read_bytes())
+-    derived=False
+-    for identity,asset in assets.items():
+-        if geometry:=asset.get('source_geometry_derivation'):
+-            if geometry['model_sha256']!=old_model:
+-                raise ValueError('The retained source geometry has another model identity.')
+-            geometry['model_sha256']=model_sha
+-            verify_derived_source_geometry(scene,geometry['instance_id'],asset,model_sha)
+-            derived=True
+-    if derived:dump(scene/'ASSETS.json',assets)
+-    previous=scene/'RECONSTRUCTED_BACKGROUND.json'
+-    registered=json.loads(previous.read_bytes())['objects'] if previous.is_file() else []
+-    membership=json.loads((scene/'SCENE_MEMBERSHIP.json').read_bytes())
+-    write_compiled_membership(scene,model,bindings,registered,membership['tracked_object_ids'],
+-                              json.loads((scene/'SUPPORTS.json').read_bytes()))
+-    receipt=dict(parent_model_sha256=old_model,model_sha256=model_sha,object_id=record['object_id'],
+-                 previous=before,installed=parameters,measurement=request['measurement'],
+-                 command=request['command'],geometry_changed=False,original_source_modified=False)
+-    dump(scene/'PASSIVE_JOINT_FRICTION.json',receipt)
+-    return receipt
+-
+-
+-def refresh_installed_initialization(source,source_plan,output,*,replacement=None,passive_friction=None):
++def refresh_installed_initialization(source,source_plan,output):
+     # Preserve the existing model and start settling from its exact source state.
+     import shutil
+@@ -903,71 +787,16 @@ def refresh_installed_initialization(source,source_plan,output,*,replacement=Non
+     old_reset=digest(old/'INITIALIZATION.npz')
+     old_model=digest(old/'model.mjb')
+-    installed_reset = None
+-    if replacement is not None and passive_friction is not None:
+-        raise ValueError('Choose either a measured episode reset or a measured passive joint revision.')
+-    if replacement is not None:
+-        from io import BytesIO
+-        from agent_retarget.retarget.execution import assert_passive_objects
+-
+-        artifact = replacement['measurements']
+-        payload = Path(artifact['path']).read_bytes()
+-        if hashlib.sha256(payload).hexdigest() != artifact['sha256']:
+-            raise ValueError('The sealed episode initialization changed.')
+-        with (np.load(old/'INITIALIZATION.npz',allow_pickle=False) as base,
+-                np.load(BytesIO(payload),allow_pickle=False) as revised):
+-            if set(base.files) != set(revised.files) or any(
+-                    base[key].dtype != revised[key].dtype
+-                    or not np.array_equal(base[key],revised[key])
+-                    for key in base.files if key != 'episode_initial_state'):
+-                raise ValueError('Only episode_initial_state may change; preserve source, settled and measurement arrays.')
+-            episode = revised['episode_initial_state']
+-            prior = base['episode_initial_state']
+-            if (episode.dtype!=prior.dtype or episode.shape!=prior.shape
+-                    or episode.shape!=(mujoco.mj_stateSize(model,mujoco.mjtState.mjSTATE_INTEGRATION),)
+-                    or not np.isfinite(episode).all() or episode[0]!=0 or np.array_equal(episode,prior)):
+-                raise ValueError('Supply a changed finite complete time-zero episode state for the same model.')
+-        data=mujoco.MjData(model)
+-        mujoco.mj_setState(model,data,episode,mujoco.mjtState.mjSTATE_INTEGRATION)
+-        bindings=json.loads((old/'BINDINGS.json').read_text())
+-        assert_passive_objects(model,data,bindings)
+-        mujoco.mj_forward(model,data)
+-        if not np.isfinite(data.xpos).all():
+-            raise ValueError('The episode reset produces non-finite object poses.')
+-        installed_reset = dict(job=replacement['job'],artifact=artifact,
+-                               command=replacement['command'],parent_report_sha256=digest(old/'INITIALIZATION.json'))
+     output.mkdir(parents=True,exist_ok=False)
+     shutil.copytree(old,scene,symlinks=True,
+         ignore=shutil.ignore_patterns('INITIALIZATION.npz','INITIALIZATION.json','PARENT_INITIALIZATION.npz'))
+-    physics_revision = None
+-    if passive_friction is not None:
+-        # Both files in the parent remain immutable even when copytree has
+-        # preserved an original symlink.
+-        for name in ('model.mjb','scene.xml'):
+-            path=scene/name
+-            if path.is_symlink():
+-                data=path.read_bytes();path.unlink();path.write_bytes(data)
+-            path.chmod(path.stat().st_mode|0o200)
+-        physics_revision = _install_passive_joint_friction(model,scene,passive_friction,old_model)
+-    new_model=physics_revision['model_sha256'] if physics_revision else old_model
+-    if installed_reset is None:
+-        initialize(model,None,None,scene,cfg=settings,source_reset=initial)
+-    else:
+-        (scene/'INITIALIZATION.npz').write_bytes(payload)
+-        dump(scene/'INITIALIZATION.json',dict(settling_s=report['settling_s'],
+-            verification_s=report['verification_s'],initialization_sha256=artifact['sha256'],
+-            source_reference_modified=False,object_external_force=False,object_gravity_compensation=False,
+-            parent_settling_report=installed_reset['parent_report_sha256'],
+-            installed_episode_initialization=installed_reset,
+-            interpretation='Owner-selected measured episode reset. The original passive settling is retained; '
+-                           'use this installed candidate for the actual physical recheck.'))
++    initialize(model,None,None,scene,cfg=settings,source_reset=initial)
+     with np.load(scene/'INITIALIZATION.npz',allow_pickle=False) as archive:
+         if not np.array_equal(initial,archive['source_initial_state']):
+             raise ValueError('Passive initialization altered the exact source reset.')
+-    if (digest(scene/'model.mjb')!=new_model or digest(old/'model.mjb')!=old_model
+-            or digest(old/'INITIALIZATION.npz')!=old_reset):
+-        raise ValueError('Passive revision changed the selected model during initialization, or changed its parent.')
++    if digest(scene/'model.mjb')!=old_model or digest(old/'INITIALIZATION.npz')!=old_reset:
++        raise ValueError('Passive initialization changed the compiled model or its parent.')
+     reset=digest(scene/'INITIALIZATION.npz')
+     admission=json.loads((scene/'INPUT_ADMISSION.json').read_bytes())
+-    admission.update(physical_model_sha256=new_model,initial_state_sha256=reset)
++    admission.update(physical_model_sha256=old_model,initial_state_sha256=reset)
+     dump(scene/'INPUT_ADMISSION.json',admission)
+     if (revision:=scene/'COLLISION_REVISION.json').is_file():
+@@ -975,19 +804,11 @@ def refresh_installed_initialization(source,source_plan,output,*,replacement=Non
+         if record['initialization_sha256']!=old_reset:
+             raise ValueError('The existing collision installation does not bind the parent reset.')
+-        if physics_revision:
+-            if record['new_model_sha256']!=old_model:
+-                raise ValueError('The existing collision installation does not bind the selected model.')
+-            record['new_model_sha256']=new_model
+         dump(revision,dict(record,initialization_sha256=reset,parent_initialization_sha256=old_reset))
+     result=dict(status='prepared',admission=admission,old_initialization_sha256=old_reset,
+-                new_initialization_sha256=reset,model_sha256=new_model,source_reset_preserved=True,
+-                settling_steps=0 if installed_reset else round(settings.settling_s/settings.timestep_s),
+-                verification_steps_per_copy=0 if installed_reset else round(settings.verification_s/settings.timestep_s),
++                new_initialization_sha256=reset,model_sha256=old_model,source_reset_preserved=True,
++                settling_steps=round(settings.settling_s/settings.timestep_s),
++                verification_steps_per_copy=round(settings.verification_s/settings.timestep_s),
+                 recompiled=False,source_gt_modified=False,full_task_physics_executed=False,
+                 original_owner_approval_required=True)
+-    if installed_reset:
+-        result['installed_episode_initialization']=installed_reset
+-    if physics_revision:
+-        result['installed_passive_joint_friction']=physics_revision
+     dump(scene/'INITIALIZATION_REFRESH.json',result)
+     plan=_publish_scene_plan(source,Path(source_plan),scene,output)
+@@ -1207,7 +1028,5 @@ def prepare(source,source_plan,registrations,robot_template,output,*,collision_p
+         invariants[oid]=dict(collision_bounds_error_m=error,original_collision_paths_unchanged=True,mass_and_inertia_unchanged=True)
+     for field in ('geom_pos','geom_quat','geom_friction','geom_contype','geom_conaffinity','geom_solref','geom_solimp','geom_margin','geom_gap','geom_condim'):
+-        if getattr(source,'superseded_support',None)=='floor' and field in ('geom_contype','geom_conaffinity'):
+-            if getattr(new,field)[new.geom('floor').id]!=0:raise ValueError('Superseded default plane still carries contact.')
+-        elif not np.array_equal(getattr(model,field)[model.geom('floor').id],getattr(new,field)[new.geom('floor').id]):raise ValueError('Inherited floor contact changed')
++        if not np.array_equal(getattr(model,field)[model.geom('floor').id],getattr(new,field)[new.geom('floor').id]):raise ValueError('Inherited floor contact changed')
+     # Inferred disks are intentionally recomputed by the existing full-scene
+     # support provider, so a new real container can remove its phantom disks.
+@@ -1245,25 +1064,4 @@ def prepare(source,source_plan,registrations,robot_template,output,*,collision_p
+         state_extension = _extend_initialization(model,new,old,scene,result['initial_qpos'],result['initial_qvel'],
+                                                  source=None if revised_context_ids or revised_movable_ids or retain_parent_state else source)
+-        # A newly installed measured stationary bearing changes the support at
+-        # the source pose. In this object-only construction, use the existing
+-        # finite passive initialization rather than carrying a fallen parent reset.
+-        if scene_only and any(
+-                row.get('scene_geometry_role') == 'calibrated_bearing_box'
+-                and row['object_id'] not in bindings for row in registrations):
+-            with np.load(scene/'INITIALIZATION.npz',allow_pickle=False) as archive:
+-                exact_source = archive['source_initial_state'].copy()
+-            initialize(new,None,None,scene,cfg=settings,source_reset=exact_source)
+-            with np.load(scene/'INITIALIZATION.npz',allow_pickle=False) as archive:
+-                if not np.array_equal(archive['source_initial_state'],exact_source):
+-                    raise ValueError('The new bearing initialization changed the original source reset.')
+-            settling = round(settings.settling_s / new.opt.timestep)
+-            verification = round(settings.verification_s / new.opt.timestep)
+-            state_extension.update(
+-                original_joint_body_channels_preserved=False,
+-                initialization_condition_changed=True,
+-                changed_states=['settled_state','episode_initial_state'],
+-                physics_steps=settling+2*verification,
+-                measured_bearing_reset=dict(source_initial_state_preserved=True,
+-                    settling_steps=settling,verification_steps_per_copy=verification))
+     else:initialize(new,q,v,scene,cfg=settings)
+     if not deferred:
+@@ -1301,5 +1099,5 @@ def prepare(source,source_plan,registrations,robot_template,output,*,collision_p
+         admission.update(scene_model_scope='objects_only',target_hand_proposal_owner='kinematics',target_hand_ik_executed=False)
+     dump(scene/'INPUT_ADMISSION.json',admission)
+-    dump(scene/'CONDITION_INVARIANTS.json',dict(original_robot_unchanged=True,inherited_floor_unchanged=getattr(source,'superseded_support',None)!='floor',explicit_default_floor_superseded=getattr(source,'superseded_support',None)=='floor',tracked_objects=invariants,new_environment_identity=True,original_gt_unchanged=True))
++    dump(scene/'CONDITION_INVARIANTS.json',dict(original_robot_unchanged=True,inherited_floor_unchanged=True,tracked_objects=invariants,new_environment_identity=True,original_gt_unchanged=True))
+     dump(scene/'COLLISION_PROVIDER.json',dict(original_tracked_provider=str(old/'COLLISION_PROVIDER.json'),original_tracked_provider_sha256=digest(old/'COLLISION_PROVIDER.json'),tracked_collision_geometry_unchanged=True,new_background_registrations=list(props.values())))
+     plan_path=_publish_scene_plan(source,source_plan,scene,output,appearance_orders)
+diff --git a/src/agent_retarget/scene_init/multiview_surfaces.py b/src/agent_retarget/scene_init/multiview_surfaces.py
+index 1e891bc..c08fac1 100644
+--- a/src/agent_retarget/scene_init/multiview_surfaces.py
++++ b/src/agent_retarget/scene_init/multiview_surfaces.py
+@@ -45,28 +45,4 @@ def region_mask(size,regions):
+ 
+ 
+-def attributed_support_masks(manifest, image_handles, selected, output, *, object_id):
+-    """Rasterize owner-attributed visible polygons at their original calibrated resolution."""
+-    manifest=Path(manifest);output=Path(output)
+-    views=json.loads(manifest.read_text())['views']
+-    if not 2<=len(selected)<=4 or len(views)!=len(image_handles):
+-        raise ValueError('Use at least two distinct calibrated source images.')
+-    rows=[]
+-    for image,polygon in selected.items():
+-        v=views[image_handles.index(image)]
+-        path=Path(v['image'])
+-        if digest(path)!=v['image_sha256']:raise ValueError('Original calibrated image changed.')
+-        with Image.open(path) as rgb:size=rgb.size
+-        mask=region_mask(size,[dict(polygon_normalized=polygon)])
+-        if np.count_nonzero(mask)<3:raise ValueError('Attributed visible bearing polygon is empty.')
+-        target=output.parent/f'visible_support_{len(rows):02d}.png'
+-        Image.fromarray(mask).save(target)
+-        rows.append(dict(view_id=v['view_id'],mask=str(target),mask_sha256=digest(target),
+-            rgb_sha256=v['image_sha256'],provenance=dict(provider='owner_attributed_original_visible_surface_polygon',
+-                original_image_handle=image,polygon_normalized=polygon,estimated_only=True)))
+-    if len({r['view_id'] for r in rows})!=len(rows):raise ValueError('Duplicated calibrated support view.')
+-    dump(output,dict(source_manifest_sha256=digest(manifest),object_id=object_id,views=rows))
+-    return output
+-
+-
+ def _rectified_features(images,masks,views,feature,prior):
+     """Plane-induced appearance rectification, not a depth measurement.
+@@ -372,59 +348,4 @@ def reconstruct_support_surface(manifest,mask_manifest,support_registrations,gra
+ 
+ 
+-def reconstruct_boundary_support(manifest, observations, output, *, stationary_evidence):
+-    """Use observed finite plane corners for a simple local support candidate.
+-
+-    Reuse calibrated triangulation. The returned pose is an attributed estimate;
+-    source mesh trajectories cannot serve as the measuring points. The owner
+-    still tests the actual installed bearing and clearance.
+-    """
+-    import trimesh
+-    from scipy.spatial import ConvexHull
+-    from agent_retarget.rgbd.measured_scene import SUPPORT_VOLUME_THICKNESS_M
+-    output=Path(output);output.mkdir(parents=True,exist_ok=False)
+-    result,=reconstruct_quadrilateral(manifest,observations,output/'boundary')
+-    raw=json.loads((output/'boundary/SURFACES.json').read_text())
+-    polygon=np.asarray(result['finite_polygon_world_m'],float);center=polygon.mean(0)
+-    normal=np.asarray(result['normal_world'],float)
+-    x=polygon[1]-polygon[0];x-=normal*(normal@x);x/=np.linalg.norm(x)
+-    pose=np.eye(4);pose[:3,:3]=np.column_stack([x,np.cross(normal,x),normal]);pose[:3,3]=center
+-    uv=(polygon-center)@pose[:3,:2];hull=ConvexHull(uv)
+-    uv=uv[hull.vertices];n=len(uv)
+-    if n!=4 or not np.isfinite(uv).all() or hull.volume<=1e-8:
+-        raise ValueError('Choose a finite observed convex four-corner bearing patch.')
+-    thickness=SUPPORT_VOLUME_THICKNESS_M
+-    vertices=np.r_[np.c_[uv,np.zeros(n)],np.c_[uv,np.full(n,-thickness)]]
+-    faces=[]
+-    for i in range(1,n-1):faces.extend([(0,i,i+1),(n,n+i+1,n+i)])
+-    for i in range(n):
+-        j=(i+1)%n;faces.extend([(i,n+i,n+j),(i,n+j,j)])
+-    mesh=trimesh.Trimesh(vertices=vertices,faces=faces,process=False)
+-    if not mesh.is_watertight or not mesh.is_convex or mesh.volume<=0:
+-        raise ValueError('The measured polygon must produce a finite closed convex support.')
+-    path=output/'model.obj';mesh.export(path)
+-    estimate=dict(result,world_from_plane=pose.tolist())
+-    evidence=output/'SURFACE_ESTIMATE.json'
+-    inputs=raw['input_sha256'];source=Path(manifest).resolve()
+-    dump(evidence,dict(schema='dex-observed-boundary-support-v1',estimate=estimate,
+-         mesh_path=str(path),mesh_sha256=digest(path),input_sha256=inputs,
+-         stationary_evidence=stationary_evidence,boundary_record=dict(path=str(output/'boundary/SURFACES.json'),sha256=digest(output/'boundary/SURFACES.json')),
+-         support_volume_thickness_m=thickness,thickness_is_measured=False,depth_measured=False,
+-         source_frame_preserved=True,original_gt_or_trajectory_used=False,original_assets_modified=False,
+-         local_support=True,independent_scene_review_required=True))
+-    oid=result['surface_id']
+-    row=dict(object_id=oid,asset_id='observed_surface_'+oid,mesh_path=str(path),mesh_sha256=digest(path),
+-         initial_transform_world=pose.tolist(),geometry_scale=1.,registration_accepted=True,
+-         scene_geometry_role='observed_working_surface',environment_stationary=True,local_support=True,
+-         surface_evidence=dict(path=str(evidence),sha256=digest(evidence)),
+-         asset_provenance=dict(asset_source_dataset='calibrated_source_observation',known_source_instance_identity=False,runtime_mesh_units_to_m=1.),
+-         evidence=dict(source_manifest=str(source),source_manifest_sha256=digest(source),surface_estimate=str(evidence),surface_estimate_sha256=digest(evidence)),
+-         parameter_status='Owner-attributed calibrated local bearing estimate with reported reprojection and plane residual; physical bearing remains to be tested.',
+-         physical_role='Static local bearing patch; no tracked body control or trajectory constraint')
+-    dump(output/'REGISTRATION.json',dict(schema='dex-multiview-background-registration-v1',objects=[row],selected=0,
+-         input_sha256={**inputs,str(path):digest(path),str(evidence):digest(evidence)},program_sha256=digest(__file__),
+-         ground_truth_trajectory_used=False,full_execution_verified=False))
+-    return row
+-
+-
+ def attach_support_volume(record,output):
+     """Install the exact closed convex support volume, never a surface shell."""
+@@ -451,123 +372,2 @@ def attach_support_volume(record,output):
+     receipt=output/'CONVEX_VOLUME.json';dump(receipt,dict(schema='dex-exact-convex-observed-support-volume-v1',source_sha256=digest(source),collision_sha256={str(part):digest(part)},convex_closed_positive_volume_verified=True,source_component_bytes_identical=True,solid_material_preserved=True,profile=profile,surface=dict(path=str(measurement/'SURFACE.json'),sha256=digest(measurement/'SURFACE.json')),free_space=dict(path=str(measurement/'FREE_SPACE.json'),sha256=digest(measurement/'FREE_SPACE.json')),material=dict(path=str(material_path),sha256=digest(material_path)),measurement_protocol=surface['measurement_protocol'],program_sha256=digest(__file__)))
+     return dict(record,collision_paths=[str(part)],collision_provider=dict(method='Exact closed convex observed support volume',record=str(receipt),record_sha256=digest(receipt),hulls=1,profile=profile,maximum_sampled_surface_error_m=surface['maximum_source_to_collision_distance_m'],source_component_bytes_identical=True,solid_material_preserved=True,scope='Actual convex component equals the source support-volume prior; independently measured union boundary, material and free space',full_scene_or_dynamics_verified=False))
+-
+-
+-def reconstruct_anchored_support(manifest, mask_manifest, output, *, source, source_card,
+-                                 anchors, gravity_world, stationary_evidence):
+-    """Estimate a finite horizontal support from real visible masks and released
+-    rigid undersides. Its elevation is an attributed physical prior, never depth
+-    GT; the original scene owner decides whether the installed support works.
+-    """
+-    import cv2
+-    import trimesh
+-    from types import SimpleNamespace
+-    from scipy.spatial import ConvexHull
+-    from agent_retarget.scene_init.pipeline import transform_source, MeshPool
+-    from agent_retarget.rua.scene_source_clock import rgb_frame_to_motion
+-    from agent_retarget.rgbd.rgb_support_proxy import plane_points
+-    from agent_retarget.rgbd.measured_scene import SUPPORT_VOLUME_THICKNESS_M
+-    output=Path(output);output.mkdir(parents=True,exist_ok=False)
+-    manifest=Path(manifest);mask_manifest=Path(mask_manifest)
+-    src=json.loads(manifest.read_text());masks=json.loads(mask_manifest.read_text())
+-    if masks['source_manifest_sha256']!=digest(manifest):
+-        raise ValueError('Use attributed masks from the calibrated view bundle.')
+-    card=Path(source_card['path'])
+-    if digest(card)!=source_card['sha256']:
+-        raise ValueError('Source card changed.')
+-    # Shared source-clock mapping and exact released mesh scale.
+-    source.verify_inputs()
+-    times,poses=transform_source(source.motion)
+-    ids=list(map(str,source.motion['object_ids']))
+-    normal=-np.asarray(gravity_world,float)
+-    if normal.shape!=(3,) or not np.isfinite(normal).all() or np.linalg.norm(normal)<1e-6:
+-        raise ValueError('Choose the actual nonzero declared scene gravity.')
+-    normal/=np.linalg.norm(normal)
+-    meshes=MeshPool(source.meshes)
+-    refs={str(manifest):digest(manifest),str(mask_manifest):digest(mask_manifest),
+-          str(card):source_card['sha256'],str(source.motion_path):digest(source.motion_path)}
+-    observed=set(stationary_evidence['source_frames'])
+-    facts=[];bottoms=[];anchor_footprints=[]
+-    for anchor in anchors:
+-        oid=anchor['object_id'];frame=anchor['frame_index']
+-        if oid not in ids or frame not in observed:
+-            raise ValueError('Anchor a released rigid object at an actually observed stationary bearing frame.')
+-        t,k=rgb_frame_to_motion(card,[frame],times);i=ids.index(oid);p=poses[k[0],i]
+-        mesh=Path(source.meshes[oid]);refs[str(mesh)]=digest(mesh)
+-        world=meshes.get(oid)['verts']@p[:3,:3].T+p[:3,3]
+-        level=float(np.min(world@normal))
+-        bottoms.append(level)
+-        # A visible mask omits material hidden by the seated rigid part. The
+-        # witnessed underside bounds the required occluded footprint. Use the
+-        # lower material vertices, not the object's full swept envelope.
+-        contact=world[(world@normal)-level<=.002]
+-        anchor_footprints.append(contact)
+-        facts.append(dict(object_id=oid,frame_index=frame,source_time_s=float(t[0]),motion_row=int(k[0]),
+-                                       measured_pose_sample_time_s=float(times[k[0]]),underside_height_m=level,
+-                                       mesh_sha256=refs[str(mesh)]))
+-    if not bottoms:raise ValueError('Supply at least one source-observed bearing anchor.')
+-    height=float(np.median(bottoms))
+-    # Use the existing calibrated ray-plane utility on contours of the real
+-    # attributed masks. The planar convex footprint can bridge occlusions;
+-    # it is a local support estimate and does not assert hidden geometry.
+-    by={v['view_id']:v for v in src['views']};points=[];counts=[]
+-    for row in masks['views']:
+-        v=by[row['view_id']];path=Path(row['mask'])
+-        if digest(path)!=row['mask_sha256'] or row['rgb_sha256']!=v['image_sha256']:
+-            raise ValueError('Source mask or calibrated image identity changed.')
+-        img=Path(v['image'])
+-        if digest(img)!=v['image_sha256']:raise ValueError('Source image changed.')
+-        refs[str(path)]=row['mask_sha256'];refs[str(img)]=v['image_sha256']
+-        pixels=np.asarray(Image.open(path).convert('L'))>0
+-        if list(pixels.shape[::-1])!=v['image_size']:raise ValueError('Use the original aligned mask.')
+-        contours,_=cv2.findContours(pixels.astype(np.uint8),cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+-        if not contours:raise ValueError('No visible attributed planar surface.')
+-        contour=max(contours,key=cv2.contourArea).reshape(-1,2).astype(float)
+-        if len(contour)<3:raise ValueError('A finite visible surface polygon is required.')
+-        cam=np.linalg.inv(rigid(v['camera_from_world'],'camera_from_world'))
+-        mapping=SimpleNamespace(poses=np.asarray([cam]),K=np.asarray(v['intrinsics'],float))
+-        xyz=plane_points(mapping,0,contour,normal,height)
+-        points.extend(xyz.tolist());counts.append(dict(view_id=row['view_id'],contour_points=len(xyz)))
+-    if len(counts)<2:raise ValueError('Use at least two actual calibrated mask observations.')
+-    # Infer only the same locally observed convex bearing plane beneath
+-    # the named stationary objects; retain the visible footprint evidence.
+-    xyz=np.vstack([np.asarray(points,float),*anchor_footprints])
+-    xyz+=(height-xyz@normal)[:,None]*normal
+-    axes=np.linalg.svd(normal[None],full_matrices=True)[2][1:].T
+-    if np.linalg.det(np.column_stack([axes,normal]))<0:axes[:,1]*=-1
+-    center=xyz.mean(0);center+=(height-center@normal)*normal
+-    uv=(xyz-center)@axes;hull=ConvexHull(uv);uv=uv[hull.vertices]
+-    if hull.volume<=1e-8:raise ValueError('The source mask gives a degenerate finite support.')
+-    # The hull planes are horizontal; make one thin closed convex volume.
+-    n=len(uv);thickness=SUPPORT_VOLUME_THICKNESS_M
+-    vertices=np.r_[np.c_[uv,np.zeros(n)],np.c_[uv,np.full(n,-thickness)]]
+-    faces=[]
+-    for i in range(1,n-1):faces.extend([(0,i,i+1),(n,n+i+1,n+i)])
+-    for i in range(n):
+-        j=(i+1)%n;faces.extend([(i,n+i,n+j),(i,n+j,j)])
+-    mesh=trimesh.Trimesh(vertices=vertices,faces=faces,process=False)
+-    if not mesh.is_watertight or not mesh.is_convex or mesh.volume<=0:raise ValueError('Expected a closed convex support volume.')
+-    pose=np.eye(4);pose[:3,:3]=np.column_stack([axes,normal]);pose[:3,3]=center
+-    path=output/'model.obj';mesh.export(path)
+-    estimate=dict(world_from_plane=pose.tolist(),normal_world=normal.tolist(),
+-                  level_m=height,anchor_height_spread_m=float(np.ptp(bottoms)),
+-                  anchor_facts=facts,occluded_bearing_footprint_from_selected_undersides=True,finite_polygon_world_m=(center+uv@axes.T).tolist(),visible_contours=counts)
+-    evidence=output/'SURFACE_ESTIMATE.json'
+-    dump(evidence,dict(schema='dex-source-anchored-support-v1',estimate=estimate,mesh_path=str(path),mesh_sha256=digest(path),
+-         input_sha256=refs,stationary_evidence=stationary_evidence,support_volume_thickness_m=thickness,
+-         thickness_is_measured=False,depth_measured=False,absolute_depth_certified=False,source_frame_preserved=True,
+-         original_gt_or_trajectory_used=True,original_assets_modified=False,local_support=True,
+-         independent_scene_review_required=True))
+-    oid=masks['object_id']
+-    row=dict(object_id=oid,asset_id='observed_surface_'+oid,mesh_path=str(path),mesh_sha256=digest(path),
+-         initial_transform_world=pose.tolist(),geometry_scale=1.,registration_accepted=True,
+-         scene_geometry_role='observed_working_surface',environment_stationary=True,local_support=True,
+-         surface_evidence=dict(path=str(evidence),sha256=digest(evidence)),
+-         asset_provenance=dict(asset_source_dataset='calibrated_source_observation_and_released_rigid_bearing_prior',
+-                               known_source_instance_identity=False,runtime_mesh_units_to_m=1.),
+-         evidence=dict(source_manifest=str(manifest),source_manifest_sha256=digest(manifest),surface_estimate=str(evidence),surface_estimate_sha256=digest(evidence)),
+-         parameter_status='Source-anchored local bearing estimate; original track unchanged; not depth GT.',
+-         physical_role='Finite stationary working surface, no tracked body control.')
+-    dump(output/'REGISTRATION.json',dict(schema='dex-multiview-background-registration-v1',objects=[row],selected=0,
+-         input_sha256={**refs,str(path):digest(path),str(evidence):digest(evidence)},program_sha256=digest(__file__),
+-         ground_truth_trajectory_used=True,full_execution_verified=False))
+-    return row
+diff --git a/src/agent_retarget/scene_init/pipeline.py b/src/agent_retarget/scene_init/pipeline.py
+index 10dec2e..ac80fe0 100644
+--- a/src/agent_retarget/scene_init/pipeline.py
++++ b/src/agent_retarget/scene_init/pipeline.py
+@@ -176,5 +176,5 @@ def add_passive_body(spec,oid,index,pose,mesh,collisions,cfg,*,fixed_environment
+ 
+ 
+-def prepare_scene(robot_xml,motion,context,mesh_paths,collision_paths,library,folder,cfg=None,*,registered_background=(),asset_registry=None,asset_namespace=None,asset_aliases=None,observed_supports=None,diagnostic_observed_scene=False,arena_ground=None,activate_hand_contacts=False,tracked_asset_appearance=None,inferred_support_multiccd=False,prior_native_prefixes=None,prior_context_indices=None,retained_physics=None):
++def prepare_scene(robot_xml,motion,context,mesh_paths,collision_paths,library,folder,cfg=None,*,registered_background=(),asset_registry=None,asset_namespace=None,asset_aliases=None,observed_supports=None,diagnostic_observed_scene=False,arena_ground=None,activate_hand_contacts=False,tracked_asset_appearance=None,inferred_support_multiccd=False,prior_native_prefixes=None,prior_context_indices=None):
+     """No implicit multipart fallback; return an actionable asset repair inventory."""
+     import mujoco
+@@ -228,5 +228,5 @@ def prepare_scene(robot_xml,motion,context,mesh_paths,collision_paths,library,fo
+             spec.option.enableflags |= mujoco.mjtEnableBit.mjENBL_MULTICCD
+             support_report['native_collision_manifold']='multiccd'
+-    elif any(r.get('scene_geometry_role')=='observed_working_surface' and not r.get('local_support') for r in registered_background):
++    elif any(r.get('scene_geometry_role')=='observed_working_surface' for r in registered_background):
+         # Explicit source-grounded static working geometry replaces inferred
+         # trajectory disks. Its placement is already estimated from images and
+@@ -398,8 +398,4 @@ def prepare_scene(robot_xml,motion,context,mesh_paths,collision_paths,library,fo
+     from agent_retarget.retarget.media_scene import configure_oakink_scene_display
+     display = configure_oakink_scene_display(spec, poses[:, :, :3, 3])
+-    if retained_physics is not None:
+-        from .native_authored_physics import retain_installed_physics
+-        retain_installed_physics(spec,retained_physics['model'],retained_physics['bindings'],
+-                                 bindings,retained_physics['identities'])
+     model=spec.compile();initial_q=model.qpos0.copy()
+     for r in asset_reports.values():
+diff --git a/src/agent_retarget/scene_init/usdcraft_native.py b/src/agent_retarget/scene_init/usdcraft_native.py
+index 24c3b1d..7620579 100644
+--- a/src/agent_retarget/scene_init/usdcraft_native.py
++++ b/src/agent_retarget/scene_init/usdcraft_native.py
+@@ -10,11 +10,9 @@ from agent_retarget.common import verified_digest, dump, atomic_text
+ 
+ 
+-def materialize(urdf, hashes, output, *, physics_scope=None):
++def materialize(urdf, hashes, output):
+     urdf, output = Path(urdf).resolve(), Path(output).resolve()
+     if hashes.get(str(urdf)) != verified_digest(urdf):
+         raise ValueError('Native asset must be the promoted URDF')
+     output.mkdir(parents=True, exist_ok=True)
+-    from .native_authored_physics import declarations, apply, verify, explicit_xml, restrict
+-    physics=restrict(declarations(urdf,hashes),physics_scope)
+     root = ET.parse(urdf).getroot()
+     links = root.findall('link')
+@@ -176,7 +174,5 @@ def materialize(urdf, hashes, output, *, physics_scope=None):
+         if name and name not in collision_mesh_names:
+             spec.mesh(name).inertia=mujoco.mjtMeshInertia.mjMESH_INERTIA_SHELL
+-    apply(spec,physics,collisions)
+     model=spec.compile()
+-    verify(model,physics)
+     expected={j.get('name') for j in root.findall('joint') if j.get('type')!='fixed'}
+     actual_expected=(expected-set(floating)) | {name for names in floating.values() for name in names}
+@@ -184,14 +180,10 @@ def materialize(urdf, hashes, output, *, physics_scope=None):
+         raise ValueError('Native import changed the authored joint tree')
+     target=output/'native.xml'
+-    atomic_text(target,explicit_xml(spec.to_xml(),physics,model))
++    atomic_text(target,spec.to_xml())
+     replay=mujoco.MjModel.from_xml_path(str(target))
+-    verify(replay,physics)
+     if (model.ngeom,model.njnt,model.ntex)!=(replay.ngeom,replay.njnt,replay.ntex):
+         raise ValueError('Serialized native model changed')
+     result=dict(path=str(target),sha256=verified_digest(target),root_link=base,links=[l.get('name') for l in links],
+                 joints=sorted(expected),floating_coordinates=floating,visuals=len(visual),colliders=len(collisions),textures=len(textures),input_sha256=used)
+-    if physics:
+-        result['authored_physics']=physics
+-        result['input_sha256'].update(physics['source_sha256'])
+     dump(output/'NATIVE.json',result)
+     return result
