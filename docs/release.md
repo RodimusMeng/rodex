@@ -36,3 +36,9 @@ Dynamics continues through its original native owner. The historical reassessmen
 The measurement namespace covers a reviewed pair of immutable source inventories. Only an exact match can reuse earlier deterministic measurements. Changes to a dependency outside the direct solver list invalidate the mapping as well. A public tree with site-specific files omitted or changed uses its own identity. Source manifests, owner decisions, control parents, reset state, execution receipts and signed evidence keep their original checks.
 
 Run [handoff tests](../tests/handoffs.py), [storage tests](../tests/storage.py) and [detached-copy tests](../tests/history.py) through the verifier. Review [storage and recovery](storage.md) before installing on a shared filesystem.
+
+## Resuming across releases
+
+At assembly time, use `continuation_record` for each tested Dynamics source release. Store the returned record under `continuations.D` keyed by the source runtime digest in the destination release. The selector checks both frozen references, the selected Dynamics component and the exact inventory changes. A missing or changed record cannot start a migration.
+
+This check only selects the original owner's checkpoint verifier. The verifier still checks the session, provider response, committed results and control parent before use. An unchanged runtime uses the normal continuation path.

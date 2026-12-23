@@ -35,7 +35,8 @@ class Host(unittest.TestCase):
         self.stage = self.pool / "repairs" / "unified"
         self.roles = {}
         for key, role in prod.ROLES.items():
-            ref = freeze(root/"releases", "RELEASE_MANIFEST.json", {"role": role}, True)
+            spec = {"role": role, "files": {"core.py": {"sha256": "a"*64, "executable": False}}}
+            ref = freeze(root/"releases", "RELEASE_MANIFEST.json", spec, True)
             self.roles[key] = {"runtime": ref, "component_sha256": ref["sha256"], "role": role}
         domains = {"prelude": "P", "dynamics": "D", "kinematics/strong": "K", "kinematics/weak": "K"}
         pointers = {name: sha256(b"{}").hexdigest() for name in (
@@ -66,6 +67,41 @@ class Host(unittest.TestCase):
         self.release["stage_pair"] = save(self.stage/"pair", self.pair)
         ref = save(self.stage/"release", self.release)
         save(self.pool/prod.POINTER, {"format": "dex-unified-production-pointer-v1", "release": ref})
+
+    def test_continuation_tracks_selection(self):
+        for version in ("b", "c"):
+            previous = self.roles["D"]["runtime"]
+            prior = save(self.stage/"prior", self.release)
+            files = {"core.py": {"sha256": version*64, "executable": False}}
+            new = freeze(self.pool.parent/"releases", "RELEASE_MANIFEST.json",
+                         {"role": prod.ROLES["D"], "files": files}, True)
+            record = prod.continuation_record(self.pool, prior, new)
+            self.assertFalse(prod.receipt_reader_update(self.pool, previous, new))
+            with self.assertRaises(ValueError):
+                prod.continuation_record(self.pool, prior, previous)
+            with self.assertRaises(ValueError):
+                prod.continuation_record(self.pool, prior, self.roles["K"]["runtime"])
+            self.roles["D"].update(runtime=new, component_sha256=new["sha256"])
+            self.pair["native"] = new
+            master = prod.read(self.release["runtime"]["path"])
+            master["components"]["D"].update(runtime=new, sha256=new["sha256"])
+            self.release["runtime"] = save(self.pool.parent/("master-"+version), master)
+            self.publish()
+            self.assertFalse(prod.receipt_reader_update(self.pool, previous, new))
+            self.release["continuations"] = {"D": {previous["sha256"]: record}}
+            self.publish()
+            self.assertTrue(prod.receipt_reader_update(self.pool, previous, new))
+            self.assertFalse(prod.receipt_reader_update(self.pool, new, new))
+            self.assertFalse(prod.receipt_reader_update(self.pool, self.roles["P"]["runtime"], new))
+            self.assertFalse(prod.receipt_reader_update(self.pool, previous, self.roles["K"]["runtime"]))
+            for key, value in (("source", new), ("target", previous), ("role", prod.ROLES["K"]),
+                               ("changes_sha256", "1"*64)):
+                original = record[key]
+                record[key] = value
+                self.publish()
+                self.assertFalse(prod.receipt_reader_update(self.pool, previous, new))
+                record[key] = original
+            self.publish()
 
     def test_portable_components(self):
         record = prod.read(HOST/"components.json")

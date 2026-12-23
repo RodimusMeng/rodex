@@ -120,6 +120,41 @@ def read_release(pool, reference, *, verify_library=False):
     return release, pair
 
 
+def continuation_record(pool, prior_release, selected):
+    """Pin a tested Dynamics predecessor to this exact destination at release assembly."""
+    prior, _ = read_release(pool, prior_release)
+    previous = prior["stages"]["D"]["runtime"]
+    return _transition(pool, previous, selected)
+
+
+def _transition(pool, previous, selected):
+    if previous == selected:
+        raise ValueError("A continuation needs two different runtime manifests")
+    old = read(validate_runtime(pool, previous))
+    new = read(validate_runtime(pool, selected))
+    left, right = old.pop("files"), new.pop("files")
+    if old != new or not isinstance(left, dict) or not isinstance(right, dict) or not left or not right:
+        raise ValueError("The two runtime inventories have different formats")
+    changed = {path: [left.get(path), right.get(path)]
+               for path in left.keys() | right.keys() if left.get(path) != right.get(path)}
+    proof = hashlib.sha256(json.dumps(changed, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+    return dict(role=ROLES["D"], source=previous, target=selected, changes_sha256=proof)
+
+
+def receipt_reader_update(pool, previous, target):
+    """Admit only a release-bound pair to the full, original checkpoint verifier."""
+    if previous == target:
+        return False
+    _, release, _ = active(pool)
+    if target != release["stages"]["D"]["runtime"]:
+        return False
+    approvals = release.get("continuations", {}).get("D", {})
+    record = approvals.get(previous["sha256"])
+    if not record or record.get("source") != previous or record.get("target") != target:
+        return False
+    return record == _transition(pool, previous, target)
+
+
 def active(pool, *, verify_library=False):
     pool = Path(pool).resolve(strict=True)
     pointer = pool/POINTER
