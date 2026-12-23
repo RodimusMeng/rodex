@@ -4,6 +4,7 @@ Perturbations are copies. Task programs see corrupted references, original hand
 observations and local asset geometry, never injection vectors or original
 object trajectories. This evaluates reference reconstruction, not dynamics.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import time
@@ -184,7 +185,7 @@ def execute_reference_task(task, experience, output, *, development=False):
     for uid,shift in config['object_translations_m'].items():
         working['object_transforms'][:,ids.index(uid),:3,3]+=np.asarray(shift)
     inputs=output/'inputs';inputs.mkdir()
-    np.savez_compressed(inputs/'PERTURBED_REFERENCE.npz',**working)
+    atomic_npz(np.savez_compressed, inputs/'PERTURBED_REFERENCE.npz',**working)
     context,tools=reference_workbench(working,source.meshes)
     write(output/'PUBLIC_CONTEXT.json',context)
     library=load(experience,allow_candidate=development)
@@ -204,13 +205,13 @@ def execute_reference_task(task, experience, output, *, development=False):
     if any(digest(path)!=signature for path,signature in bound.items()):
         raise ValueError('Private source, task or frozen program changed during development')
     execution=output/'execution';execution.mkdir()
-    np.savez_compressed(execution/'REFERENCE.npz',**working)
+    atomic_npz(np.savez_compressed, execution/'REFERENCE.npz',**working)
     complete=bool(result['ok'] and numeric and working['object_transforms'].shape==original['object_transforms'].shape)
     position=np.linalg.norm(working['object_transforms'][...,:3,3]-original['object_transforms'][...,:3,3],axis=-1)
     a=Rotation.from_matrix(working['object_transforms'][...,:3,:3].reshape(-1,3,3))
     b=Rotation.from_matrix(original['object_transforms'][...,:3,:3].reshape(-1,3,3))
     rotation=(a*b.inv()).magnitude().reshape(position.shape)
-    np.savez_compressed(output/'OBJECT_ERRORS.npz',time_s=original['time_s'],object_ids=original['object_ids'],
+    atomic_npz(np.savez_compressed, output/'OBJECT_ERRORS.npz',time_s=original['time_s'],object_ids=original['object_ids'],
                         position_m=position,rotation_rad=rotation)
     passed=bool(complete and position.max()<=config['position_tolerance_m'] and rotation.max()<=config['rotation_tolerance_rad'])
     measured=dict(evaluation_scope='reference_reconstruction_only',physical_valid=None,physical_execution_verified=False,
@@ -335,8 +336,8 @@ def repair_estimated_bundle(bundle, entries, procedure_name, output, *, wall_s, 
     if changed_rotation.any():
         converted=np.einsum('ij,tnjk->tnik',world[:3,:3].T,working['object_transforms'][...,:3,:3])
         motion['object_transforms'][...,:3,:3][changed_rotation]=converted[changed_rotation]
-    np.savez_compressed(output/'REFERENCE.npz',**working)
-    np.savez_compressed(bundle/'MOTION.npz',**motion)
+    atomic_npz(np.savez_compressed, output/'REFERENCE.npz',**working)
+    atomic_npz(np.savez_compressed, bundle/'MOTION.npz',**motion)
     record=dict(schema='dex-reference-program-correction-v1',procedure_name=procedure_name,
         procedure_sha256=fingerprint(selected),input_motion_sha256=digest(output/'INPUT_MOTION.npz'),
         corrected_motion_sha256=digest(bundle/'MOTION.npz'),reference_sha256=digest(output/'REFERENCE.npz'),
@@ -411,8 +412,9 @@ def inspect_prelude_objects(adapter, prepared, output):
     from agent_retarget.rua.scene_review import prelude_object_reset_scope
     prepared, output = Path(prepared).resolve(), Path(output)
     source, record = receipt(adapter.bundle)
-    if source.name != 'SOURCE.json':
-        raise ValueError('Object-only strong-input admission requires the original source adapter')
+    if source.name not in ('SOURCE.json','BUNDLE.json'):
+        raise ValueError('Object-only intake requires a bound source adapter')
+    original = source.name=='SOURCE.json'
     fixed = {str(p):digest(p) for p in (
         source, adapter.motion_path, adapter.geometry_path, adapter.context_path,
         *(prepared/name for name in ('model.mjb','INITIALIZATION.npz','INITIALIZATION.json','BINDINGS.json',
@@ -436,8 +438,8 @@ def inspect_prelude_objects(adapter, prepared, output):
     initial['review'] = 'Check the source-aligned object state, assembly and actual supporting geometry.'
     result = dict(schema='dex-source-reference-inspection-v1', scope='prelude_objects', input_sha256=fixed,
         source_frames=len(clock),full_source_duration_s=float(clock[-1]),reference_trusted=True,
-        reliable_original_fields_reused=True,original_gt_modified=False,
-        original_reference_fields=dict(human_reference=True,object_reference=True),
+        reliable_original_fields_reused=original,original_gt_modified=False,
+        original_reference_fields=dict(human_reference=original,object_reference=original),
         reasons=[], initial_source_alignment=initial, scene_reset=scope,
         reference_spatial_review_owner='kinematics',robot_ik_or_dynamics_executed=False,
         geometry_acceptance_affected=False)

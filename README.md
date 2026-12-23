@@ -32,6 +32,7 @@ The output contains `prelude/`, `kinematics/` and `dynamics/`. Open a worker's `
 - [Control windows](common/src/agent_retarget/rua/control_window.py), [humanlike corrections](common/src/agent_retarget/rua/humanlike_control.py) and [probe measurements](common/src/agent_retarget/rua/probe_trace.py) support iterative control against object motion.
 - [Release selection](host/unified_production.py) binds the three components, their Library generation and the selected launchers together.
 - [Source layout and contracts](docs/runtime.md) describes the role directories, evidence, reuse and continuation.
+- [Storage and recovery](docs/storage.md) covers result publication, disk pressure and detached copies of archived history.
 - [Release checks](docs/release.md) distinguishes portable tests, private reconstruction and live qualification.
 
 The repository includes the first-party worker sources and portable host components. Dataset records, trained assets, external packages, service profiles, deployment-specific launchers, case histories and the live Library are managed separately. Full production assembly requires the matching site inputs identified by [release.json](release.json).

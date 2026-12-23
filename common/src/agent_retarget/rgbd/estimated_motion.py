@@ -4,6 +4,7 @@ Simulation world is estimated from a visible support plane. It is not a real
 robot extrinsic calibration. The source playback clock stays declared rather
 than being relabelled as a verified sensor clock. No evaluation labels enter.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import argparse
 import json
@@ -155,8 +156,8 @@ def convert(manifest_path,hand_path,object_path,output,observation_path=None,sce
         object_ids=np.asarray(ids),object_transforms=poses,world_from_source=world,
         **{side+'_wrist_positions':joints[side][:,0] for side in sides},
         **{side+'_wrist_rotations':np.asarray(rotations[side]) for side in sides})
-    np.savez_compressed(output/'MOTION.npz',**motion)
-    np.savez_compressed(output/'GEOMETRY.npz',**{side+'_joints':joints[side] for side in sides})
+    atomic_npz(np.savez_compressed, output/'MOTION.npz',**motion)
+    atomic_npz(np.savez_compressed, output/'GEOMETRY.npz',**{side+'_joints':joints[side] for side in sides})
     if completed:(output/'HAND_TARGET_COMPLETION.json').write_text(json.dumps(completed,indent=2))
     (output/'ESTIMATED_CLOCK_COMPLETION.json').write_text(json.dumps(edge_completion,indent=2))
     context=dict(dataset='Estimated sensor RGB-D',source_id=m['sequence_id'],objects={oid:dict(instance_root_id=oid) for oid in ids},

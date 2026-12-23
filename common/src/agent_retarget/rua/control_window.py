@@ -1,4 +1,5 @@
 """Diagnostic control integration on a verified prefix of the published command schedule."""
+from agent_retarget.storage_pressure import atomic_npz
 import fcntl
 import hashlib
 import json
@@ -305,6 +306,8 @@ def probe(prepared, protocol, window, object_id, cache, *, edits=(), phase_inter
     dependencies=dict(model=digest(root/'model.mjb'),initial=hashlib.sha256(state.tobytes()).hexdigest(),
         protocol=protocol,mujoco=mujoco.__version__,engine=digest(mujoco._functions.__file__),
         code=[digest(__file__),digest(execution.__file__),digest(reference_execution.__file__),digest(evaluation.__file__)])
+    from .measurement_scope import measurement_code
+    dependencies['code'] = measurement_code(dependencies['code'])
     condition=signature(dependencies)
     hashes=prefix_keys(condition,commands,ticks,end,100)
     scope_dir=cache/condition
@@ -417,7 +420,7 @@ def probe(prepared, protocol, window, object_id, cache, *, edits=(), phase_inter
     contact_events = None
     if pose_archive is not None:
         path = Path(pose_archive)
-        np.savez_compressed(path, time_s=source[1:][first:end],
+        atomic_npz(np.savez_compressed, path, time_s=source[1:][first:end],
                             reference_source_time_s=source[1:][first:end], qpos=np.asarray(measured_qpos),
                             qvel=np.asarray(measured_qvel),ctrl=np.asarray(measured_ctrl),
                             applied_command_targets=np.asarray(commands[first:end]),solver_ticks=np.asarray(ticks[first:end]),**efforts)
@@ -427,7 +430,7 @@ def probe(prepared, protocol, window, object_id, cache, *, edits=(), phase_inter
         events=contact_event_rows
         num=np.asarray([[r[0],r[2],r[3]] for r in events],dtype=np.int32).reshape(-1,3)
         vals=np.asarray([r[5:] for r in events],dtype=np.float64).reshape(-1,10)
-        np.savez_compressed(event_path, sample=num[:,0], object_geom_id=num[:,1], other_geom_id=num[:,2],
+        atomic_npz(np.savez_compressed, event_path, sample=num[:,0], object_geom_id=num[:,1], other_geom_id=num[:,2],
                             object_id=np.asarray([r[1] for r in events],dtype=str),
                             group=np.asarray([r[4] for r in events],dtype=str),
                             normal_force_n=vals[:,0], position_world_m=vals[:,1:4], wrench_world_com=vals[:,4:10],

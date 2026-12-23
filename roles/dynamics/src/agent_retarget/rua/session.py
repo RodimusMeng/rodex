@@ -145,12 +145,12 @@ def case_skill_tools(root, stage_tools, workbench=None, *, project_methods=False
     if workbench is not None:
         parameters.update(verified_job=dict(type=['string','null'],pattern='^[a-f0-9]{24}$'),
                           applicability=dict(text,type=['string','null']))
-    def write_legacy_skill(name, method, tool_names, source_refs, recheck, previous_version=None):
+    def write_method_without_job(name, method, tool_names, source_refs, recheck, previous_version=None):
         return write_case_skill(name,method,tool_names,source_refs,recheck,previous_version)
 
     tools = [
         Tool('write_case_skill', 'Draft or revise a method for this case and role. It can include Python for a subsequent program. Record the exact tools, prior evidence and how to recheck. This does not run the method or change the workflow.',
-             write_case_skill if workbench is not None else write_legacy_skill,
+             write_case_skill if workbench is not None else write_method_without_job,
              dict(type='object', additionalProperties=False,
                  required=['name','method','tool_names','source_refs','recheck'],
                  properties=parameters), result),
@@ -265,7 +265,8 @@ def retained_workbench_guidance(archive):
     signature=policy.get('developer_prefix_sha256')
     marker=archive/'RUNTIME_EPOCH.json'
     epoch=json.loads(marker.read_bytes()) if marker.is_file() else None
-    number=epoch['first_round'] if epoch is not None else 0
+    from .native_runtime_epoch import request_start_from_record
+    number=request_start_from_record(epoch) if epoch is not None else 0
     if (type(number) is not int or number<0 or marker.is_symlink() or
             (epoch is not None and (epoch.get('status')!='applied'
              or epoch.get('package_source_sha256')!=policy.get('package_source_sha256')
@@ -963,10 +964,12 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
         role_history_identity = (json.loads((root/'SESSION_POLICY.json').read_bytes()).get(
             'package_source_sha256', implementation_sha256) if resume and epoch_boundary is None else implementation_sha256)
         if epoch_boundary is not None:
-            first_epoch_round = epoch_boundary['round']
+            from .native_runtime_epoch import first_provider_request
+            first_epoch_round = first_provider_request(epoch_boundary)
         elif resume:
             epoch_file = root/'RUNTIME_EPOCH.json'
-            first_epoch_round = json.loads(epoch_file.read_bytes())['first_round'] if epoch_file.is_file() else 0
+            from .native_runtime_epoch import request_start_from_record
+            first_epoch_round = request_start_from_record(json.loads(epoch_file.read_bytes())) if epoch_file.is_file() else 0
         else:
             first_epoch_round = 0
         compact_native = (stage == 'reference.native_operation' and not resume and continuation_from is None)
@@ -1006,7 +1009,7 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
                     wire_media=[current_visual_metadata(path,sha) for path,sha in zip(images,image_hashes,strict=True)]
                     image_cache_unavailable=True
             items,text,stamp=ordered.prepare(index,delta,image_hashes,
-                resumed=(resume or continuation_from is not None) and index==start_round,
+                resumed=(resume or continuation_from is not None) and index==max(start_round,first_epoch_round),
                 prior_image_counts=delivery.counts,current_media=media,wire_media=wire_media)
             stamp['attachment_index_and_resolve_s']=time.monotonic()-media_started
             if image_cache_unavailable:stamp['optional_attachment_cache_unavailable']=True
@@ -1586,8 +1589,8 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
                     notes=None
                 if notes:
                     program_context['operation_working_set'] = notes
-            if epoch_boundary is not None and index == start_round:
-                program_context['runtime_epoch'] = dict(preserved_rounds=start_round,
+            if epoch_boundary is not None and index == first_epoch_round:
+                program_context['runtime_epoch'] = dict(preserved_rounds=index,
                     instruction='Continue with the retained control parent, source observations and actual tool results. '
                                 'The current Tools list contains the new workbench and evidence entry points. '
                                 'Read old workbench jobs by their original handles. Do not repeat settled work.')
@@ -1632,6 +1635,10 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
             if pending_feedback is not None:
                 pending=pending_feedback()
                 program_context['supervisor_feedback']=pending
+            elif stage == 'reference.native_operation':
+                # Retain the shape consumed by existing programs. Archived
+                # evidence stays available alongside the other bound inputs.
+                program_context['supervisor_feedback']=[]
             if no_progress_feedback is not None:program_context['host_progress_feedback']=no_progress_feedback
             if bounded_history:
                 if stage == 'reference.native_operation':
@@ -1651,12 +1658,12 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
                     program_context['stage_recovery']['repeated_tool_failures'] = repeated
                     routes = [name for name in ('reference_checkpoint_inventory', 'diagnose_current_reference',
                               'current_operation_trial', 'read_operation_trial_contacts',
-                              'request_upstream_reference_repair') if name in current_tools]
+                              'note_estimate_correction') if name in current_tools]
                     program_context['stage_recovery']['iteration_guidance'] = dict(
                         next=('Read the exact failure receipts. If the same proposed cause has been tested, '
                               'choose an observation or experiment that distinguishes a different cause. '
-                              'Reuse the current working prefix. Return to the responsible layer when evidence '
-                              'identifies a source, asset, or scene discrepancy.'),
+                              'Keep working control and correct the observed discrepancy within this role. '
+                              'Preserve the measured evidence if the input is inconsistent.'),
                         diagnostic_tools=routes)
                 if bench is not None:
                     jobs = bench.recovery_jobs()
@@ -1962,7 +1969,6 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
             save_session()
             index+=1
     except Exception as exc:
-        from .source_review_budget import ReviewStop
         if closeout_round and owner_confirm:
             status.update(status='infrastructure_or_transport_error',library_pending=True,error=f'{type(exc).__name__}: {exc}')
             write(root/'CASE_RETROSPECTIVE_STATUS.json',dict(status='awaiting_recovery',
@@ -1970,8 +1976,6 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
             raise
         elif closeout_round:
             write(root/'CASE_RETROSPECTIVE_STATUS.json', dict(status='interrupted', reason=f'{type(exc).__name__}: {exc}'))
-        elif stage=='reference.source_review' and isinstance(exc,ReviewStop):
-            status.update(status=exc.status,error=exc.reason)
         else:
             status.update(status='infrastructure_or_transport_error',error=f'{type(exc).__name__}: {exc}')
             raise

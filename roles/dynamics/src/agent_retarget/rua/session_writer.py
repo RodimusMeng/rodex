@@ -60,6 +60,11 @@ def measure(state):
             sum(len(json.dumps(r).encode()) for r in rows)+2*max(0,len(rows)-1))
 
 def save_full(path,state,*,pending=None,publish=None):
+    from agent_retarget.storage_pressure import durable_write
+    return durable_write(_write_snapshot, path, state, pending=pending, publish=publish)
+
+
+def _write_snapshot(path,state,*,pending=None,publish=None):
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     h=hashlib.sha256();n=0;tmp=None
     try:

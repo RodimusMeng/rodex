@@ -23,12 +23,13 @@ def main():
         scratch = Path(directory).resolve()
         destination = scratch / "release"
         report = build(destination)
-        subprocess.run([sys.executable, "-IB", str(ROOT/"tests"/"selection.py")],
-                       cwd=scratch, check=True, stdin=subprocess.DEVNULL)
+        for script in ("selection.py", "history.py"):
+            subprocess.run([sys.executable, "-IB", str(ROOT/"tests"/script)],
+                           cwd=scratch, check=True, stdin=subprocess.DEVNULL)
         check_failure(lambda: build(destination))
         for role in STAGES:
             worker = destination / role
-            for case, extra in (("physics", []), ("recovery", [role])):
+            for case, extra in (("physics", []), ("storage", []), ("handoffs", []), ("recovery", [role])):
                 subprocess.run(
                     [sys.executable, "-IB", str(ROOT / "tests" / (case + ".py")),
                      str(worker), *extra], check=True, cwd=scratch, stdin=subprocess.DEVNULL,

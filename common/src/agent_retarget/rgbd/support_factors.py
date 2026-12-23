@@ -3,6 +3,7 @@
 Agent polygons are image observations. Plane pose comes from registered metric
 depth. No task trajectory, simulator outcome or desired support height is used.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from .rgbd_contract import intrinsics_at
 import argparse,hashlib,json,sys
@@ -124,7 +125,7 @@ def fit(manifest,observation,output):
         xyz=np.array([center,center+.08*structural_up]);uv=xyz@K.T;uv=uv[:,:2]/uv[:,2,None]
         draw.line([tuple(x) for x in uv],fill=(30,255,100),width=3)
         image.save(output/(support['support_id']+'_EDGE_REVIEW.jpg'))
-        np.savez_compressed(output/(support['support_id']+'_OBSERVED_POINTS.npz'),front_points_camera_m=inliers,edge_points_camera_m=edge)
+        atomic_npz(np.savez_compressed, output/(support['support_id']+'_OBSERVED_POINTS.npz'),front_points_camera_m=inliers,edge_points_camera_m=edge)
     result=dict(schema='dex-metric-support-factors-v1',source_manifest_sha256=sha(manifest),support_observation_sha256=sha(observation),
         rows=rows,settings=dict(pixel_stride=4,plane_distance_m=.008,ransac_trials=512),
         input_kind='Measured RGB/Depth and explicit visual face/boundary observations',

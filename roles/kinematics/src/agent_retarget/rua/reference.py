@@ -3,6 +3,7 @@
 Private provider paths never enter the agent context. Published solutions are
 not fabricated from tool completion; incomplete capabilities remain explicit.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import shutil
@@ -47,7 +48,7 @@ def carry_reviewed_asset(previous, bundle):
     index = list(motion['object_ids']).index(uid)
     old_index = list(previous.motion['object_ids']).index(uid)
     motion['object_transforms'][:, index] = previous.motion['object_transforms'][:, old_index]
-    np.savez_compressed(motion_path, **motion)
+    atomic_npz(np.savez_compressed, motion_path, **motion)
     record['object_assets'][uid] = mesh['path']
     record['estimated_asset_rebind'] = asset
     bindings = [asset, mesh, review['compiled'], *review.get('compiler_dependencies', [])]
@@ -162,6 +163,28 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
     if plan.get('prelude_compiled_geometry'):
         from .prelude import read_compiled_estimate, retained_estimate_findings
         sealed_scene = read_compiled_estimate(plan)
+        if not scene_only and not resume_transport and not resume_scene_completion:
+            from agent_retarget.retarget.upstream import publish_reference
+            from .prelude_provided_scene import compiled_delivery
+
+            prepared=Path(sealed_scene['prepared'])
+            admission_path=prepared/'INPUT_ADMISSION.json'
+            if admission_path.is_file() and json.loads(admission_path.read_text()).get('scene_model_scope')=='objects_only':
+                adapter=EstimatedSimSource(Path(sealed_scene['bundle']))
+                observation=plan.get('observation') or adapter.record['observation']
+                output.mkdir(parents=True,exist_ok=True)
+                signed=sealed_scene['review']
+                result=publish_reference(plan_path,adapter,prepared,observation,output,
+                    source_task_card=plan.get('source_task_card'),
+                    defer_estimated_hand=bool(plan.get('reference_event_grounding')))
+                record=json.loads(result.read_text())
+                record.update(scene_review=signed['path'],scene_coverage_passed=True)
+                record['input_sha256'][signed['path']]=signed['sha256']
+                write(result,record)
+                delivery=compiled_delivery(dict(handoff=str(result),scene_review=signed['path'],
+                    scene_coverage_passed=True,model_calls=0,new_environment_identity=False),output)
+                write(output/'REFERENCE_DELIVERY.json',delivery)
+                return delivery
         findings = retained_estimate_findings(plan,sealed_scene,output.parent/(output.name+'_scene_checks'))
         if findings:
             return dict(status='scene_revision_required',physical_reference_complete=False,
@@ -425,7 +448,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
             prepared[handle]=dict(folder=Path(row['folder']),parent=Path(row['parent']),
                 adapter=load_stage_source(row['source_bundle']),scene_handle=row['scene_handle'],
                 construction_carry=row.get('construction_carry'),hand_work=row.get('hand_work'),
-                upstream_repair=row.get('upstream_repair'),upstream_revision=row.get('upstream_revision',0))
+                estimate_evidence=row.get('estimate_evidence', row.get('upstream_repair')),upstream_revision=row.get('upstream_revision',0))
             bind_asset_cache(prepared[handle]['adapter'])
         context['restored_prepared_references']=[dict(candidate_handle=h,scene_handle=i['scene_handle'],
             requires_grounded_review=bool(i.get('construction_carry'))) for h,i in prepared.items()]
@@ -439,7 +462,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
                 original = output/'original_guidance'
                 adapter = item['adapter']
                 adapter.original_guidance_root = scene_guidance_root(original, adapter, item['parent'])
-                request = item.get('upstream_repair', {})
+                request = item.get('estimate_evidence', {})
                 if request.get('owner') == 'scene_geometry' and adapter.original_guidance_root != original:
                     hand_work = Path(item['hand_work'])
                     hand_session = json.loads((hand_work/'session/SESSION.json').read_text())
@@ -452,7 +475,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
                             scene_epoch_sha256=digest(adapter.original_guidance_root/'SCENE_EPOCH.json'),
                             motion_sha256=digest(adapter.motion_path), scene_changed=False,
                             grounding_required=True, prior_hand_results_retained=True))
-                        item.pop('upstream_repair')
+                        item.pop('estimate_evidence')
                         item['grounding_pending'] = True
         count=transport_state['candidate_count'];scene_count=transport_state['scene_calls_consumed']
         # Exact original public context; newly created tools remain available
@@ -460,7 +483,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         context=json.loads((output/'session/CONTEXT.json').read_text())
     if repair_binding:=plan.get('retained_owner_repair'):
         if not prelude or continuation or not plan.get('reference_event_grounding'):
-            raise ToolFeedbackError('Restore an upstream diagnosis on its current live Prelude reference')
+            raise ToolFeedbackError('Restore the original kinematic evidence with its bound candidate')
         from .reference_owner_handoff import restore_owner_repair
 
         if not prepared.get('candidate_000', {}).get('upstream_revision'):
@@ -468,11 +491,11 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
             count=1
         if not transport_state:
             item=prepared['candidate_000']
-            request=item['upstream_repair']
+            request=item['estimate_evidence']
             context['retained_owner_repair']=dict(candidate_handle='candidate_000',
                 owner=request['owner'],object_ids=request['object_ids'],diagnosis=request['diagnosis'],
                 next='Read the actual transferred source evidence. Register a locally justified correction, '
-                     'then apply it to this same handle with repair_upstream_reference. Recheck the corrected version.')
+                     'then apply it to this same handle with revise_visual_estimate. Recheck the corrected version.')
             handle=item['scene_handle']
             if all(summary['handle'] != handle for summary in summaries):
                 from agent_retarget.rgbd.scene_geometry import check_summary
@@ -661,7 +684,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         return retained_evidence.inventory(item)
     def sync_owner_evidence():
         for item in prepared.values():
-            request=item.get('upstream_repair')
+            request=item.get('estimate_evidence')
             if request and request.get('evidence_packet'):
                 request['owner_image_handles']=owner_evidence.adopt(request['evidence_packet'])
             elif request and item.get('hand_work'):
@@ -776,8 +799,8 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         offset=np.asarray(hand_translation_camera_m,dtype=float)
         if offset.shape!=(3,) or not np.isfinite(offset).all() or np.linalg.norm(offset)>.1:
             raise ToolFeedbackError('Camera translation correction outside declared 10 cm estimation range')
-        if _rebase_from and (previous is None or not previous.get('upstream_repair')):
-            raise ToolFeedbackError('Rebase only the registered current reference with a witnessed upstream repair request')
+        if _rebase_from and (previous is None or not previous.get('estimate_evidence')):
+            raise ToolFeedbackError('Use the current reference and a witnessed estimate discrepancy')
         if previous:
             handle=_rebase_from;revision=max([previous.get('upstream_revision',0)]+[int(p.name.rsplit('_',1)[1]) for p in (output/'reference_revisions').glob(_rebase_from+'_*')])+1
             folder=output/'reference_revisions'/(handle+'_'+str(revision).zfill(3))
@@ -805,7 +828,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         else:
             convert(plan['manifest'],estimates['hands'],estimates['objects'],bundle,
                 plan['observation'],scenes[scene_handle],seeds_path=estimates.get('seeds'),masks_path=estimates.get('masks'),
-                active_hands=active_hands,robot_template=plan['robot_template'],diagnostic=True,
+                active_hands=active_hands,robot_template=None if _geometry_only and prelude_scene_owner is not None else plan['robot_template'],diagnostic=True,
                 **({'physical_assets':plan['physical_assets']} if plan.get('physical_assets') else {}),
                 **({'hand_completion':hand_completion} if hand_completion is not None else {}),
                 **({'object_completion':prelude['object_completion']}
@@ -864,7 +887,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
             for side in active_hands:
                 key=side+('_wrist_positions' if name=='MOTION.npz' else '_joints')
                 arrays[key]=arrays[key]+offset
-            np.savez_compressed(bundle/name,**arrays)
+            atomic_npz(np.savez_compressed, bundle/name,**arrays)
         write(bundle/'CORRECTION.json',dict(kind='camera_translation_of_estimated_hands',translation_m=offset.tolist(),
             raw_inputs_modified=False,object_reference_modified=False,reason=reason))
         construction_carry=None
@@ -878,7 +901,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
                 with np.load(bundle/filename,allow_pickle=False) as z:values={k:z[k].copy() for k in z.files}
                 for key,value in prior.items():
                     if any(key.startswith(side+'_') for side in active_hands):values[key]=value.copy()
-                np.savez_compressed(bundle/filename,**values)
+                atomic_npz(np.savez_compressed, bundle/filename,**values)
             carry_reviewed_asset(old, bundle)
             rebase=folder/'HAND_REBASE.json'
             write(rebase,dict(previous_bundle=str(old.manifest),previous_bundle_sha256=digest(old.manifest),previous_motion_sha256=digest(old.motion_path),
@@ -892,15 +915,15 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
             construction_carry=folder/'CONSTRUCTION_CARRY.json'
             files=[prior_session/'SESSION.json',prior_session/'SESSION_POLICY.json',old.manifest,old.motion_path,old.geometry_path]
             write(construction_carry,dict(prior_session=str(prior_session),input_sha256={str(p):digest(p) for p in files},
-                source='Same evolving reference after witnessed upstream repair',
+                source='Same evolving reference after witnessed local estimate correction',
                 hand_arrays_preserved=True,source_clock_preserved=True,budgets_reset=False))
         if reference_procedure is not None:
             from .reference_development import repair_estimated_bundle
             edit_scope = None
             if source_operation and previous:
                 book = operation_tasks['book']
-                authorized = book.before_mutation('repair_upstream_reference')
-                subject = previous['upstream_repair']
+                authorized = book.before_mutation('revise_visual_estimate')
+                subject = previous['estimate_evidence']
                 edit_scope = dict(object_ids=subject['object_ids'], source_task_card=source_operation.binding,
                     frame_ranges={phase['id']: phase['frame_range'] for phase in source_operation.overview()['phases']
                                   if phase['id'] in authorized['event_ids']},
@@ -927,6 +950,10 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         if given_adapter:
             from .original_initialization import copy_scene
             copy_scene(bundle)
+        if _geometry_only and prelude_scene_owner is not None and not given_adapter:
+            receipt=json.loads((bundle/'BUNDLE.json').read_text())
+            receipt['scene_model_scope']='objects_only'
+            write(bundle/'BUNDLE.json',receipt)
         adapter=EstimatedSimSource(bundle)
         # Pose and scene revisions reuse the same content-addressed collision assets.
         bind_asset_cache(adapter)
@@ -946,15 +973,15 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         if prelude_scene_owner is not None:
             verdict = prelude_scene_owner(plan,adapter,parent)
             if verdict['passed'] is not True:
-                if verdict.get('status') == 'scene_review_checkpoint_pending':
-                    raise ToolFeedbackError(f"Resume the retained Prelude reviewer at {verdict['path']}: {verdict['reason']}")
+                if verdict.get('status') in ('scene_review_checkpoint_pending','scene_owner_pending'):
+                    raise ToolFeedbackError(f"Resume the retained Prelude owner at {verdict['path']}: {verdict['reason']}")
                 raise ToolFeedbackError('Prelude geometry revision required: '+str(verdict['reconstruction_requests']))
         return finish_hand(handle, folder, parent, adapter, scene_handle, revision, construction_carry, reason, reference_procedure)
 
     def finish_hand(handle,folder,parent,adapter,scene_handle,revision,construction_carry,reason,reference_procedure):
         if plan.get('reference_event_grounding'):
             from .hand_refinement import refine
-            from .reference_repair_request import UpstreamRepairRequired
+            from .reference_estimate import EstimateCorrection
             from .reference_interruption import HandConstructionInterrupted
             # Geometry is already built from attributed visual estimates. The
             # same RUA1 now repairs/reviews its reference before any handoff.
@@ -963,10 +990,11 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
                 handoff=owner_handoff(adapter,reason=reason,procedure=(output/'reference_programs'/(reference_procedure+'.json') if reference_procedure else None),
                     measurements=list(calibrated_video.output.glob('features_*.json')) if calibrated_video else [])
                 adapter,parent=refine(plan,adapter,parent,folder/'hand_refinement',
-                    experience=experience,development=development,construction_carry=construction_carry,owner_handoff=handoff)
-            except UpstreamRepairRequired as request:
+                    experience=experience,development=development,construction_carry=construction_carry,owner_handoff=handoff,
+                    allow_estimate_revision=bool(perception or given_adapter or prelude))
+            except EstimateCorrection as request:
                 prepared[handle]=dict(folder=folder,parent=request.parent,adapter=request.adapter,scene_handle=scene_handle,
-                    upstream_repair=request.request,hand_work=str(request.work),upstream_revision=revision)
+                    estimate_evidence=request.request,hand_work=str(request.work),upstream_revision=revision)
                 return handle,folder,request.parent,request.adapter
             except HandConstructionInterrupted as request:
                 prepared[handle].update(parent=request.parent,adapter=request.adapter,
@@ -1014,20 +1042,22 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         handle,folder,parent,adapter=prepare_candidate(scene_handle,active_hands,hand_translation_camera_m,reason,hand_completion,reference_procedure)
         result=describe_reference(prepared[handle],[0])
         return dict(reference_workflow=workflow_state(),**result,candidate_handle=handle,scene_handle=scene_handle,
-                    upstream_repair=prepared[handle].get('upstream_repair'),reference_accepted=False,
+                    estimate_evidence=prepared[handle].get('estimate_evidence'),reference_accepted=False,
                     remaining_candidates=2-count)
 
-    def repair_upstream_reference(candidate_handle,scene_handle,reason,reference_procedure=None):
+    def revise_visual_estimate(candidate_handle,scene_handle,reason,reference_procedure=None):
         item=prepared.get(candidate_handle)
-        if item is None or not item.get('upstream_repair'):
-            raise ToolFeedbackError('Use the current reference handle returned with an upstream repair request')
-        if sealed_scene and item['upstream_repair'].get('owner') == 'scene_geometry':
-            raise ToolFeedbackError('Prelude owns this compiled scene. Return the witnessed geometry defect with its source node and model identity.')
+        if item is None or not item.get('estimate_evidence'):
+            raise ToolFeedbackError('Use the current reference handle with bound estimate evidence')
+        if scene_handle != item['scene_handle']:
+            raise ToolFeedbackError('Kinematics must keep this candidate on its original scene.')
+        if item['estimate_evidence'].get('owner') == 'scene_geometry':
+            raise ToolFeedbackError('An archived scene note does not authorize modifying sealed geometry. Check coordinate alignment and hand clearance.')
         handle,folder,parent,adapter=prepare_candidate(scene_handle,item['adapter'].active_hands,[0.,0.,0.],reason,
             reference_procedure=reference_procedure,_rebase_from=candidate_handle)
         correction=folder/'reference_correction/CORRECTION.json'
         feedback=json.loads(correction.read_text()).get('procedure_feedback') if correction.exists() else None
-        return dict(candidate_handle=handle,scene_handle=scene_handle,upstream_repair=prepared[handle].get('upstream_repair'),
+        return dict(candidate_handle=handle,scene_handle=scene_handle,estimate_evidence=prepared[handle].get('estimate_evidence'),
             procedure_feedback=feedback,
             hand_arrays_preserved=True,original_hand_budget_inherited=True,
             inspection=describe_reference(prepared[handle],[0]),reference_accepted=False)
@@ -1068,12 +1098,13 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         if target.exists():raise ToolFeedbackError('This continuation is already reserved; preserve its results and original budgets')
         from .hand_refinement import refine
         from .reference_interruption import HandConstructionInterrupted
-        from .reference_repair_request import UpstreamRepairRequired
+        from .reference_estimate import EstimateCorrection
         try:
             adapter,parent=refine(plan,item['adapter'],item['parent'],target,experience=experience,
-                development=development,construction_carry=carry)
-        except UpstreamRepairRequired as request:
-            item.update(adapter=request.adapter,parent=request.parent,upstream_repair=request.request,
+                development=development,construction_carry=carry,
+                allow_estimate_revision=bool(perception or given_adapter or prelude))
+        except EstimateCorrection as request:
+            item.update(adapter=request.adapter,parent=request.parent,estimate_evidence=request.request,
                 hand_work=str(request.work),construction_carry=None,grounding_pending=True)
             return dict(candidate_handle=candidate_handle,grounded_review_complete=False,reference_accepted=False,reference_workflow=workflow_state())
         except HandConstructionInterrupted as request:
@@ -1139,7 +1170,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         return dict(procedure_name=name,task_local=True,transfer_validated=False,
             procedure_output_contract='Call a mutation inside run(context), then return its working_reference receipt. '
                 'For computed per-frame world poses use return set_object_pose_window(object_id, first_source_frame, poses).',
-            use='Pass as reference_procedure to repair_upstream_reference on the same existing handle. Use current world-frame measurements; no GT, clock, hand, asset or physics edit.')
+            use='Pass as reference_procedure to revise_visual_estimate on the same existing handle. Use current world-frame measurements; no GT, clock, hand, asset or physics edit.')
 
     frame=dict(type='integer',minimum=0,maximum=context['frame_count']-1)
     candidate_schema=obj(dict(scene_handle=dict(type='string',pattern='^scene_[0-9]{3}$'),active_hands=dict(type='array',minItems=1,maxItems=2,uniqueItems=True,items=dict(enum=['left','right'])),
@@ -1241,7 +1272,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
             item = prepared[handle]
             if digest(item['parent']/'model.mjb') != digest(parent/'model.mjb'):
                 raise ValueError('The restored kinematic checkpoint uses another Prelude model')
-            if not item.get('construction_carry') and not item.get('upstream_repair') and not item.get('hand_status'):
+            if not item.get('construction_carry') and not item.get('estimate_evidence') and not item.get('hand_status'):
                 item['grounding_pending'] = bool(plan.get('reference_event_grounding') and
                     not (Path(item.get('hand_work') or item['folder']/'hand_refinement')/'REFERENCE_GROUNDING.json').is_file())
         else:
@@ -1339,9 +1370,11 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
     if (perception or given_adapter or prelude) and plan.get('reference_event_grounding'):
         repair_schema=obj(dict(candidate_handle=dict(type='string'),scene_handle=dict(type='string'),reason=dict(type='string',minLength=1),reference_procedure=dict(type=['string','null'])))
         repair_schema['required'].remove('reference_procedure')
-        tools.append(Tool('repair_upstream_reference','After using the responsible perception/scene tools to correct a witnessed upstream defect, rebase the SAME reference handle onto the new current object estimates/scene. Preserves edited hands and original remaining hand observation/model budgets. Invalidates old-version approvals; repeats current target-hand review. No new candidate pool or hand-trajectory restart.',
-            repair_upstream_reference,repair_schema,dict(type='object')))
-        tools.append(Tool('register_reference_procedure','Register immutable current-image-grounded code. run(context) may observe_reference, translate_object, correct_object_pose (residuals), reconstruct_object_trajectory (absolute anchors and interval laws), or set_object_pose_window (computed consecutive world poses). Call the mutating tool and return its working_reference receipt. Raw returned arrays leave the scene unchanged. Preserve hands, original clock, assets, calibration and any authoritative initial pose. Use the procedure in prepare_reference or repair_upstream_reference on the same handle. Recheck the current native scene and original RGB.',
+        tools.append(Tool('revise_visual_estimate',
+            'On this same kinematic candidate, revise an observed visual estimate with its registered procedure. '
+            'Keep hand edits, measured GT, time base, scene and original evidence. Recheck the revised reference.',
+            revise_visual_estimate,repair_schema,dict(type='object')))
+        tools.append(Tool('register_reference_procedure','Register immutable current-image-grounded code. run(context) may observe_reference, translate_object, correct_object_pose (residuals), reconstruct_object_trajectory (absolute anchors and interval laws), or set_object_pose_window (computed consecutive world poses). Call the mutating tool and return its working_reference receipt. Raw returned arrays leave the scene unchanged. Preserve hands, original clock, assets, calibration and any authoritative initial pose. Use the procedure in prepare_reference or revise_visual_estimate on the same handle. Recheck the current native scene and original RGB.',
             register_reference_procedure,obj(dict(name=dict(type='string'),program=dict(type='string',minLength=1,maxLength=64000),
                 explanation=dict(type='string',minLength=1,maxLength=4000),conditions=dict(type='string',minLength=1,maxLength=4000),
                 evidence_handles=dict(type='array',minItems=1,maxItems=24,uniqueItems=True,items=dict(type='string')))),dict(type='object')))
@@ -1393,7 +1426,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
     operation_upstream=json.loads(Path(plan['observation']).read_text()).get('operation_task')
     mutation_tools=set()
     if source_operation:
-        mutation_tools.add('repair_upstream_reference')
+        mutation_tools.add('revise_visual_estimate')
     operation_tasks=make_session_hooks(plan['manifest'],observations.context(),output/'operation_task',observations.image_records,
         current_provider=operation_current,upstream=operation_upstream,
         reviewed_operation=source_operation,mutation_tools=mutation_tools,
@@ -1441,7 +1474,7 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
             'Use prepare_reference or the original-source adapter according to available fields, then inspect the complete kinematic preparation. Existing preprocessing robot IK is only a compatibility proposal, not human GT. '
             'Publish the source-bound kinematic reference for the separate native dynamics diagnostic and independent replay. '
             'When perception is needed, call the registered providers and bind their attributed estimates; preserve original and revised versions. '
-            'Use perception_inventory for live handles and asset identities; initial context is a snapshot. Use reference_workflow_state for current reference/owner status instead of repeatedly dumping preparation history. If interrupted hand work is retained, continue_grounded_reference on that same handle; do not create another preparation. If current source measurements establish an estimated-object pose defect, you may register_reference_procedure with current-input code and rebase via repair_upstream_reference. An empty registry is not a restriction to repeatedly rerun perception. Task-local code is not a validated cross-task skill. Once geometry and complete reference are available, inspect_prepared_reference and publish ready without additional hypothetical dynamics certification. Programs may branch on actual tool-returned completion: return ready after the exact current reference passes its hand review and source/scene requirements, rather than spend another round merely restating success. '
+            'Use perception_inventory for live handles and asset identities; initial context is a snapshot. Use reference_workflow_state for current reference/owner status instead of repeatedly dumping preparation history. If interrupted hand work is retained, continue_grounded_reference on that same handle; do not create another preparation. If current source measurements establish an estimated-object pose defect, you may register_reference_procedure with current-input code and rebase via revise_visual_estimate. An empty registry is not a restriction to repeatedly rerun perception. Task-local code is not a validated cross-task skill. Once geometry and complete reference are available, inspect_prepared_reference and publish ready without additional hypothetical dynamics certification. Programs may branch on actual tool-returned completion: return ready after the exact current reference passes its hand review and source/scene requirements, rather than spend another round merely restating success. '
             'Scene geometry and reference permissions remain independent: changing one does not authorize changing the other. '
             'A SAM prompt must refer to an actually attached source image. Return working after requesting images. '
             'Never truncate the source, change physics/clocks/budget, actuate source objects or substitute an easier task. '
@@ -1453,10 +1486,6 @@ def reference(plan_path,output,*,resume_transport=False,resume_source_package=No
         resume=resume_transport,resume_source_package=resume_source_package,
         resume_extra_rounds=resume_extra_rounds,**model_budget)
     session['physical_reference_complete']=False
-    scene_returns = [item['upstream_repair'] for item in prepared.values() if
-                     (item.get('upstream_repair') or {}).get('owner') == 'scene_geometry'] if sealed_scene else []
-    if scene_returns and not published:
-        session.update(status='scene_revision_required',reconstruction_requests=scene_returns)
     if published:
         session.update(handoff_kind='kinematic_reference',handoff=published['handoff'],
             handoff_sha256=published['handoff_sha256'],stage_delivery_complete=True,

@@ -19,6 +19,11 @@ def _sync(root):
     finally:os.close(fd)
 
 def _store(path,data):
+    from agent_retarget.storage_pressure import durable_write
+    return durable_write(_write_tail, path, data)
+
+
+def _write_tail(path,data):
     with tempfile.NamedTemporaryFile(dir=path.parent,prefix='.session-',delete=False) as f:
         t=Path(f.name)
         try:

@@ -4,6 +4,7 @@ FoundationPose's upstream erosion rule is reported only as a diagnostic. Raw
 observations, candidate scores and acceptance remain unchanged. This exposes
 actual pixels to the agent instead of asking it to optimize an aggregate score.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from .rgbd_contract import intrinsics_at
 import json
@@ -54,7 +55,7 @@ def diagnose(manifest, scene_path, output):
                          conflicting_rays=len(bad), would_erode_in_foundationpose=filtered,
                          checked_rays=int(valid.sum())))
     array = np.asarray(points, dtype=float).reshape(-1, 9)
-    np.savez_compressed(output/'CONFLICTS.npz', samples=array,
+    atomic_npz(np.savez_compressed, output/'CONFLICTS.npz', samples=array,
         columns=np.asarray(['frame_index','source_time_s','u','v','measured_z_m',
                             'candidate_z_m','free_space_error_m','neighbor_disagreement_fraction',
                             'foundationpose_would_erode']))

@@ -124,7 +124,7 @@ class ReferenceEvidence:
                     if original_packets and all(v.get('input_sha256',{}).get(str(binding))==digest(binding) for v in original_packets):
                         metadata['calibration_binding_sha256']=digest(binding)
                 add(path,row['image_sha256'],metadata)
-        request=item.get('upstream_repair') or {};mentioned=set(request.get('image_handles',[]))
+        request=item.get('estimate_evidence') or item.get('upstream_repair') or {};mentioned=set(request.get('image_handles',[]))
         rows.sort(key=lambda x:(x['original_image_handle'] not in mentioned,x.get('kind')!='reference_event_comparison',x['image_handle']))
         environment_witnesses=[]
         if request.get('object_ids') and checkpoint:

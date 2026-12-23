@@ -119,20 +119,16 @@ def _scene_terminal_result(work):
     # A negative/unfinished audit is not a complete geometry delivery. This
     # callback only consumes the one actual scene the existing workbench owns.
     if not work.scenes:return None
-    if work.plan.get('prelude_raw_origin'):
-        for handle in reversed(work.scenes):
-            row=work.scenes[handle]
-            if not row.get('review'):
-                continue
-            from .prelude_delivery import read
-            review=read(dict(path=row['review'],sha256=row['review_sha256']))
-            if review.get('passed') is True and review.get('owner_signoff') and _verified_scene_delivery(work,handle):
-                return dict(state='ready',scene_handle=handle,explanation='Read the original owner decision and exact bound delivery.')
-        return None
-    if len(work.scenes)>1 and not (work.cfg.get('functional_pair_order') or work.functional_continuation):return None
-    handle=next(reversed(work.scenes))
-    if _verified_scene_delivery(work,handle,require_numeric=True) is None:return None
-    return dict(state='ready',scene_handle=handle,explanation='Host terminal result from the actual numerically qualified scene and bound independent positive review; not a new model answer or task-success claim.')
+    for handle in reversed(work.scenes):
+        row=work.scenes[handle]
+        if not row.get('review'):
+            continue
+        from .prelude_delivery import read
+        review=read(dict(path=row['review'],sha256=row['review_sha256']))
+        if review.get('passed') is True and review.get('owner_signoff') and _verified_scene_delivery(work,handle):
+            return dict(state='ready',scene_handle=handle,explanation='Read the original owner decision and exact bound delivery.')
+    return None
+
 
 
 def scene_geometry_inputs(provided, prepared, source_card=None):
@@ -542,12 +538,11 @@ class SceneCompletionTools:
         if self.role_limits is None:return remaining
         allowance=self.builder_extra_rounds if role=='builder' else 0
         available=min(remaining,self.role_limits[role]+allowance-self.role_calls[role])
-        if role=='builder':available=min(available,remaining-(self.role_limits['revised_review']-self.role_calls['revised_review']))
         return max(0,available)
 
     def model_call(self,role='builder'):
-        if self.model_calls_used>=self.model_limit+self.builder_extra_rounds:raise ToolFeedbackError('Shared builder/reviewer model-call authorization exhausted')
-        if role not in self.role_calls or self.remaining_calls(role)<=0:raise ToolFeedbackError('Declared '+role+' allocation exhausted; preserve the independent recheck reservation')
+        if self.model_calls_used>=self.model_limit+self.builder_extra_rounds:raise ToolFeedbackError('Scene model-call authorization exhausted')
+        if role not in self.role_calls or self.remaining_calls(role)<=0:raise ToolFeedbackError('Declared '+role+' allocation exhausted')
         self.model_calls_used+=1;self.role_calls[role]+=1;self.save()
 
     def next_slot(self, kind, *, geometry_signature=None):
@@ -556,18 +551,6 @@ class SceneCompletionTools:
         if continuation:
             if not geometry_signature or any(row.get('geometry_signature') == geometry_signature for row in self.scenes.values()):
                 raise ToolFeedbackError('Reuse the installed model. A successor needs an actual new placement or collision/visual asset.')
-        # In the mainline role, review qualifies delivery. It does not have
-        # to run between localized builds on an already bound physical parent.
-        legacy_sequential_review = not (continuation and self.cfg.get('prelude_mainline_v1'))
-        if (legacy_sequential_review and kind=='scene_candidates' and self.counts[kind]
-                and (self.cfg.get('functional_pair_order') or continuation)):
-            previous=next(reversed(self.scenes.values()), None) if continuation else self.scenes.get(
-                f'scene_{self.counts[kind]-1:03d}')
-            if not previous or not previous.get('review') or digest(previous['review'])!=previous.get('review_sha256'):
-                raise ToolFeedbackError('Verify the prior installed scene and bind its findings before building a successor')
-            verdict=json.loads(Path(previous['review']).read_bytes())
-            if verdict.get('passed') is not False or not verdict.get('reconstruction_requests'):
-                raise ToolFeedbackError('The next scene candidate requires a specific failed installed-scene finding')
         if self.counts[kind]>=self.limits[kind] and not (continuation or self.unlimited_scene_evidence(kind)):
             raise ToolFeedbackError('Declared '+kind+' budget exhausted')
         return self.counts[kind]
@@ -2219,7 +2202,7 @@ class SceneCompletionTools:
                     reconstruction_requests=[],scene_receipt=signed,physical_task_success=None)
 
     def review_scene(self,scene_handle,reason,functional_checks=None,scene_ready=False):
-        if self.plan.get('prelude_raw_origin'):
+        if self.plan.get('prelude_raw_origin') or scene_ready is not None and (scene_ready or self.cfg.get('prelude_mainline_v1')):
             return self._raw_owner_decision(scene_handle,reason,functional_checks,scene_ready=scene_ready)
         owner_signoff = reason.removeprefix('Sign off:').strip() if reason.startswith('Sign off:') else ''
         if scene_handle not in self.scenes:raise ToolFeedbackError('Unknown actual prepared scene')
@@ -2249,24 +2232,8 @@ class SceneCompletionTools:
             evidence_id = hashlib.sha256(requested).hexdigest()[:20]
             review_dir = directory/'owner_checks'/evidence_id
         verdict_path = review_dir/'SCENE_REVIEW.json'
-        raw = bool(self.plan.get('prelude_raw_origin'))
-        bound = record.get('input_sha256', {}).get(str(verdict_path))
-        pending = None
-        if raw and bound:
-            old = json.loads(verdict_path.read_bytes())
-            if old.get('status') == 'construction_required':
-                from .prelude_construction import retained_construction
-                retained_construction(old, verdict_path, bound)
-            else:
-                from .scene_review_checkpoint import retained_review
-                retained_review(review_dir, bound)
-            pending = old, verdict_path
-        elif raw and not functional_checks and not owner_signoff and not (review_dir/'session').exists():
-            pending = dispatch_missing_members(self.plan, directory, handoff)
         admission = prepared/'INPUT_ADMISSION.json'
-        if pending is not None:
-            result, _ = pending
-        elif admission.is_file() and json.loads(admission.read_bytes()).get('scene_model_scope') == 'objects_only':
+        if admission.is_file() and json.loads(admission.read_bytes()).get('scene_model_scope') == 'objects_only':
             from .scene_owner_acceptance import accept, mating_receipt, verify_owner_record
             from .prelude_delivery import bind, read
 
@@ -2294,26 +2261,13 @@ class SceneCompletionTools:
                         check['relation_ids'],check['source_frames']))
             result=accept(record,numeric,review_dir,owner=owner,functional_verifiers=checked,
                           check_source_interfaces=self.cfg.get('prelude_mainline_v1',False),
-                          owner_signoff=owner_signoff if raw else None,retained_pair=retained_pair)
+                          owner_signoff=None,retained_pair=retained_pair)
         else:
             if self.plan.get('reconstruction_audit_required'):
                 numeric=geometry_audit(record['bundle'],self.cfg,prepared,Path(row['revision']).parent/'geometry_audit',self.fixed,plan=self.plan)
-            from .scene_review import review
-            remaining=self.remaining_calls('revised_review')
-            restore = raw and review_dir.is_dir()
-            protocol = review_dir/'REVIEW_PROTOCOL.json'
-            if restore and protocol.is_file():
-                remaining = json.loads(protocol.read_bytes())['maximum_new_model_calls']
-            elif remaining<1:
-                raise ToolFeedbackError('No model-call budget remains for independent scene review')
-            elif self.cfg.get('functional_pair_order') and len(self.scenes)<self.limits['scene_candidates']:
-                remaining=max(1,remaining//(1+self.limits['scene_candidates']-len(self.scenes)))
-            result=review(self.plan['manifest'],prepared,review_dir,source_task_card=self.plan.get('source_task_card'),quality_order=self.plan.get('source_scene_quality'),max_rounds=min(4,remaining),before_model_call=lambda:self.model_call('revised_review'),preload_overview=True,max_frames=self.cfg.get('review_max_frames',8),reserve_source_frames=self.reserve_source_frames,source_bundle=record.get('bundle'),geometry_audit_path=numeric,require_numeric_geometry=bool(self.plan.get('reconstruction_audit_required')),
-                prior_findings_path=(self.initial_findings_path if getattr(self,'functional_scope_active',False) else None),
-                functional_pair_order=self.cfg.get('functional_pair_order'),construction_first=raw,
-                functional_verifiers=self.plan.get('scene_functional_verifiers', {}).get(digest(prepared/'model.mjb'), ()),
-
-                checkpoint_review=raw, resume_checkpoint=restore)
+            # The caller is already the scene author. Keep the original
+            # decision in this role instead of dispatching another model.
+            return self._raw_owner_decision(scene_handle,reason,functional_checks,scene_ready=False if scene_ready is None else scene_ready)
         path=verdict_path
         row['review']=str(path)
         row['review_sha256']=digest(path)
@@ -2377,12 +2331,11 @@ class SceneCompletionTools:
             'Sign this Prelude candidate from executable evidence on its actual collision geometry, '
             'visuals and initialization. Bind any relevant completed workbench checks from this session. '
             'Passing enables the provided scene handoff.')
-        if self.plan.get('prelude_raw_origin'):
-            review_schema['properties']['scene_ready'] = dict(type='boolean')
-            review_guidance = (
-                'Set scene_ready=true when you decide this complete object-only scene and initialization '
-                'are ready for handoff. Set scene_ready=false to record a component-only decision or '
-                'an unresolved scene. Cite the checked evidence. Partial evidence stays with this owner.')
+        review_schema['properties']['scene_ready'] = dict(type='boolean')
+        review_guidance = (
+            'Set scene_ready=true when you decide this complete object-only scene and initialization '
+            'are ready for handoff. Set scene_ready=false to record a component-only decision or '
+            'an unresolved scene. Cite the checked evidence. Partial evidence stays with this owner.')
         if getattr(self.source,'admission',{}).get('scene_model_scope') == 'objects_only':
             from .prelude_functional_verifier import OUTPUT
 
@@ -2619,117 +2572,7 @@ def complete(plan_path,provided,initial_review,output,*,experience=None,developm
             progress=[['owner_runtime_update',owner_epoch['sha256']]]))
         work.save()
     remaining=work.remaining_calls('builder')
-    builder_calls=remaining if work.role_limits else max(0,remaining-1)
-    if replay := work.cfg.get('failed_collision_request'):
-        original = Path(work.cfg['tool_checkpoint']['session']).parent
-        folder = original / replay['round']
-        evidence = folder / 'program/RESULT.json'
-        if folder.parent != original or digest(evidence) != replay['result_sha256']:
-            raise ValueError('Changed collision tool checkpoint')
-        result = json.loads(evidence.read_text())
-        program = (folder/'program/program.py').read_text()
-        if (digest(folder/'program/program.py') != result['program_sha256'] or
-                program != json.loads((folder/'model/decision.json').read_text())['program']):
-            raise ValueError('Changed scene author program')
-        call = result['tool_calls'][replay['call_index']]
-        if (call['name'] != 'prepare_collision_revision' or call['feedback'].get('ok') is not False
-                or work.scenes or work.counts['scene_candidates'] != 1 or work.role_calls['revised_review']):
-            raise ValueError('Request does not match the failed reserved candidate')
-        # The original failed operation reserved this single candidate before dispatch.
-        work.counts['scene_candidates'] -= 1
-        work.functional_scope_active='functional_scene_scope' in json.loads((original/'CONTEXT.json').read_text())
-        work.model_request=lambda:folder/'model/input.json'
-        scene = work.prepare_collision_revision(**call['kwargs'])
-        handle = scene['scene_handle']
-        import ast
-        reasons = [k.value.value for node in ast.walk(ast.parse(program))
-            if isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id=='review_completed_scene'
-            for k in node.keywords if k.arg=='reason' and isinstance(k.value,ast.Constant) and isinstance(k.value.value,str)]
-        if len(reasons)!=1:
-            raise ValueError('Missing unique original independent review instruction')
-        work.review_scene(handle,reasons[0])
-        selected = _verified_scene_delivery(work,handle,require_numeric=bool(work.plan.get('reconstruction_audit_required')))
-        report=dict(status='stage_complete' if selected else 'independent_review_incomplete',selected=selected,
-            session=str(original/'SESSION.json'),provider_parent=str(evidence),model_calls=work.role_calls['revised_review'],
-            workflow_model_calls_used=work.model_calls_used,model_calls_by_role=work.role_calls,model_allocation=work.role_limits)
-        dump(output/'COMPLETION.json',report)
-        return report
-    if replay := work.cfg.get('failed_constructor_call'):
-        original = Path(work.cfg['tool_checkpoint']['session']).parent
-        folder = original / replay['round']
-        evidence = folder/'program/RESULT.json'
-        if folder.parent != original or digest(evidence) != replay['result_sha256']:
-            raise ValueError('Constructor retry must match the sealed author result')
-        result = json.loads(evidence.read_text())
-        if digest(folder/'program/program.py') != result['program_sha256']:
-            raise ValueError('Constructor retry program changed')
-        call = result['tool_calls'][replay['call_index']]
-        if (call['name'] != 'prepare_completed_scene' or call.get('args') or
-                call['feedback'].get('ok') is not False or work.scenes or
-                work.counts['scene_candidates'] or work.role_calls['revised_review']):
-            raise ValueError('Only an unmaterialized original candidate can resume')
-        work.model_request = lambda: folder/'model/input.json'
-        work.functional_scope_active = 'functional_scene_scope' in json.loads((original/'CONTEXT.json').read_text())
-        scene = work.prepare_scene(**call['kwargs'])
-        handle = scene['scene_handle']
-        work.review_scene(handle, 'Independent scene review after successful replay of the original author construction request.')
-        selected = _verified_scene_delivery(work, handle, require_numeric=bool(work.plan.get('reconstruction_audit_required')))
-        report = dict(status='stage_complete' if selected else 'independent_review_incomplete',
-                      selected=selected, session=str(original/'SESSION.json'),
-                      provider_parent=str(evidence), model_calls=work.role_calls['revised_review'],
-                      workflow_model_calls_used=work.model_calls_used, model_calls_by_role=work.role_calls,
-                      model_allocation=work.role_limits)
-        dump(output/'COMPLETION.json', report)
-        return report
-    if replay := work.cfg.get('failed_builder_program'):
-        from .program import execute
-        folder=Path(replay['round'])
-        original=Path(work.cfg['tool_checkpoint']['session']).parent
-        if folder.parent!=original or folder!=sorted(original.glob('round_*'))[-1]:
-            raise ValueError('Replay must belong to the last restored builder round')
-        program=(folder/'program/program.py').read_text()
-        old=json.loads((folder/'program/RESULT.json').read_text())
-        calls = old['tool_calls']
-        stationary_failure = (len(calls) == 1 and calls[0]['feedback'].get('error') ==
-            'ToolFeedbackError: Stationary hypotheses require actually observed source frames')
-        delivery_failure = bool(calls) and all(call['name'] == 'assess_scene_relevance'
-            and call['feedback'].get('error') == 'ToolFeedbackError: Cite original source observations actually attached to this request'
-            for call in calls)
-        if (program!=json.loads((folder/'model/decision.json').read_text())['program'] or
-                digest(folder/'program/program.py')!=old['program_sha256'] or
-                digest(folder/'program/RESULT.json')!=replay['result_sha256'] or
-                not (stationary_failure or delivery_failure)):
-            raise ValueError('Replay must bind original program and single failed precondition')
-        work.model_request=lambda:folder/'model/input.json'
-        work.functional_scope_active='functional_scene_scope' in json.loads((original/'CONTEXT.json').read_text())
-        result=execute(program,json.loads((folder/'program/CONTEXT.json').read_text()),
-            work.tools(functional_relevance=work.functional_scope_active),output/'recovered_program',
-            output_schema=json.loads((folder/'program/OUTPUT_CONTRACT.json').read_text()),
-            wall_s=work.cfg.get('program_wall_s',1200),max_tool_calls=16)
-        terminal=_scene_terminal_result(work)
-        selected=(_verified_scene_delivery(work,terminal['scene_handle'],require_numeric=bool(work.plan.get('reconstruction_audit_required'))) if terminal else None)
-        report=dict(status='stage_complete' if selected else 'recovered_program_unqualified',selected=selected,
-            program_result=str(output/'recovered_program/RESULT.json'),session=str(original/'SESSION.json'),
-            model_calls=work.role_calls['revised_review'],workflow_model_calls_used=work.model_calls_used,
-            model_calls_by_role=work.role_calls,model_allocation=work.role_limits)
-        dump(output/'COMPLETION.json',report)
-        return report
-    if builder_calls<1 and not resume_owner:
-        from .scene_author_handoff import finish_author
-        parent_session = (Path(continuation_from) if continuation_from else
-                          Path(work.cfg['tool_checkpoint']['session']).parent if work.cfg.get('tool_checkpoint')
-                          else session_folder)
-        before_finish = work.model_calls_used
-        delivery = finish_author(work, parent_session)
-        report=dict(status='stage_complete' if delivery else 'model_budget_unavailable',selected=delivery,
-                    session=str(parent_session/'SESSION.json') if (parent_session/'SESSION.json').is_file() else None,
-                    model_calls=work.model_calls_used-before_finish,
-                    remaining_model_calls=remaining,original_gt_modified=False,
-                    workflow_model_calls_used=work.model_calls_used,model_calls_by_role=work.role_calls,
-                    model_allocation=work.role_limits)
-        if report['session']:
-            report['session_sha256'] = digest(report['session'])
-        dump(output/'COMPLETION.json',report);return report
+    builder_calls=remaining
     from agent_retarget.retarget.source_observations import calibrated_view_kind
     calibration_kind=calibrated_view_kind(provided) if hasattr(provided,'motion_path') else None
     if not owner_epoch and continuation_from is None and not work.cfg.get('tool_checkpoint') and work.cfg.get('preload_views',True) and calibration_kind is not None:
@@ -3055,11 +2898,19 @@ def complete(plan_path,provided,initial_review,output,*,experience=None,developm
         pending_feedback=(lambda: pending_scene_feedback() or []) if work.functional_continuation else None,
         max_transport_retries=2 if trial_templates else 0,
         **(dict(continuation_from=continuation_from,continuation_evidence=continuation_evidence) if continuation_from else {}))
-    if not work.plan.get('prelude_raw_origin') and not selected and result['status'] in ('budget_exhausted','no_actionable_progress'):
-        from .scene_author_handoff import finish_author
-        delivery = finish_author(work, session_folder)
-        if delivery:
-            selected.update(delivery)
+    # A tool can attest the installation before the owner commits the round.
+    # Never advance a partial program or pending Library submission.
+    from .compiled_owner_session import owner_ready
+    if not owner_ready(result):
+        selected.clear()
+    else:
+        handle = result['value']['scene_handle']
+        if not selected:
+            recovered = _verified_scene_delivery(work,handle,require_numeric=bool(work.plan.get('reconstruction_audit_required')))
+            if recovered:
+                selected.update(recovered)
+        if not selected or selected['scene_handle'] != handle:
+            raise ValueError('Completed owner session has no matching installed candidate')
     report=dict(status='stage_complete' if selected else result['status'],selected=selected or None,session=str(session_folder/'SESSION.json'),session_sha256=digest(session_folder/'SESSION.json'),
         full_task_physics_executed=False,original_gt_modified=False,new_environment_identity=bool(selected),
         model_calls=result.get('model_calls',0)+sum(json.loads(Path(r['review']).read_text())['model_calls'] for r in work.scenes.values() if r.get('review')),
@@ -3202,7 +3053,6 @@ def review_and_complete(plan_path,output,handoff,*,experience=None,development=F
                 return dict(handoff=str(handoff),scene_review=None,scene_coverage_passed=False,model_calls=0,new_environment_identity=False,
                     scene_audit_required=True,reconstruction_requests=[dict(entity='Unverified source support geometry',**gap)])
         return dict(handoff=str(handoff),scene_review=None,scene_coverage_passed=None,model_calls=0,new_environment_identity=False)
-    from .scene_review import review
     initial=None;review_path=None;new_calls=0;inherited_calls=0
     prior=(cfg or {}).get('initial_review') or (review_cfg.get('cached_review') if isinstance(review_cfg,dict) else None)
     exact_review = checkpoint_review and prior_review_output is None and builder_continuation is None
@@ -3293,7 +3143,6 @@ def review_and_complete(plan_path,output,handoff,*,experience=None,development=F
         initial,review_path=construction
     else:
         options=review_cfg if isinstance(review_cfg,dict) else {}
-        initial_calls=allocation['initial_review'] if allocation else options.get('max_rounds',4)
         record=json.loads(handoff.read_text());numeric=None
         if plan.get('reconstruction_audit_required'):
             if not cfg or not record.get('bundle'):raise ToolFeedbackError('Acceptance needs a bound source adapter and numerical geometry tools')
@@ -3313,10 +3162,18 @@ def review_and_complete(plan_path,output,handoff,*,experience=None,development=F
                     raise failure(f'The original geometry audit {numeric} belongs to another compiled model')
         review_output=output/'scene_review'
         if prior_review_output is not None:
-            previous=json.loads((Path(prior_review_output)/'session/SESSION.json').read_text())
-            initial_calls-=previous['model_calls']
-            if initial_calls<1:raise ToolFeedbackError('Original initial-review actual request allocation exhausted')
-            review_output=output/'scene_review_representation_continuation'
+            # A sealed prior answer is authoritative even after a transport migration.
+            old = Path(prior_review_output)/'SCENE_REVIEW.json'
+            from .scene_review_checkpoint import retained_review
+            from .prelude_delivery import read
+            expected=record.get('input_sha256',{}).get(str(old))
+            previous=read(retained_review(old.parent,expected))
+            if previous.get('passed') is True:
+                from .scene_review import verify_live_provided_scene
+                verify_live_provided_scene(record)
+            return dict(handoff=str(handoff),scene_review=str(old),scene_coverage_passed=previous['passed'],
+                        model_calls=0,inherited_review_model_calls=previous.get('model_calls',0),
+                        reconstruction_requests=previous.get('reconstruction_requests',[]),new_environment_identity=False)
         admission = output/'prepared/INPUT_ADMISSION.json'
         supplied_functions=plan.get('scene_functional_verifiers', {}).get(digest(output/'prepared/model.mjb'), ())
         if (admission.is_file() and json.loads(admission.read_bytes()).get('scene_model_scope')=='objects_only'
@@ -3325,13 +3182,19 @@ def review_and_complete(plan_path,output,handoff,*,experience=None,development=F
             initial=accept(record,numeric,review_output,functional_verifiers=supplied_functions,
                            check_source_interfaces=bool(plan.get('scene_completion',{}).get('prelude_mainline_v1')))
         else:
-            initial=review(plan['manifest'],output/'prepared',review_output,source_task_card=plan.get('source_task_card'),max_rounds=initial_calls,quality_order=plan.get('source_scene_quality'),evidence_packet=options.get('evidence_packet'),prior_findings_path=options.get('prior_findings'),source_bundle=record.get('bundle'),
-                geometry_audit_path=numeric,require_numeric_geometry=bool(plan.get('reconstruction_audit_required')),
-                prior_review_output=prior_review_output,continuation_evidence=review_continuation_evidence or options.get('continuation_evidence'),preload_overview=bool(options.get('evidence_packet') or plan.get('reconstruction_audit_required')) or prior_review_output is not None,
-                functional_pair_order=(cfg or {}).get('functional_pair_order'),
-                checkpoint_review=exact_review,resume_checkpoint=exact_review and review_output.exists(),
-                construction_first=bool(cfg and plan.get('prelude_raw_origin')),
-                functional_verifiers=plan.get('scene_functional_verifiers', {}).get(digest(output/'prepared/model.mjb'), ()))
+            from agent_retarget.retarget.stage_source import load
+            from .compiled_owner_session import run_owner
+            if (review_output/'session').exists() or (review_output/'SCENE_REVIEW.json').exists():
+                from .scene_review_checkpoint import Pending
+                raise Pending('Bind the retained decision or resolve its original round before compiling again.')
+            owner=run_owner(record,load(record['bundle']),output/'scene_owner')
+            if owner.get('passed') is not True:
+                return dict(handoff=str(handoff),scene_review=None,scene_coverage_passed=False,
+                    owner_status=owner.get('status'),reason=owner.get('reason'),model_calls=owner.get('model_calls',0),
+                    new_environment_identity=False,reconstruction_requests=[])
+            review_output=Path(owner['receipt']['path']).parent
+            from .prelude_delivery import read
+            initial=dict(read(owner['receipt']),model_calls=owner['model_calls'])
         review_path=review_output/'SCENE_REVIEW.json'
         new_calls=initial.get('continuation_model_calls',initial['model_calls']);inherited_calls=initial.get('prior_model_calls',0)
     record=json.loads(handoff.read_text());record.update(scene_review=str(review_path),scene_coverage_passed=initial['passed']);record['input_sha256'][str(review_path)]=digest(review_path);dump(handoff,record)

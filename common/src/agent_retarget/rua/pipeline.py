@@ -441,7 +441,7 @@ def _run_pipeline(plan_path, output, *, resume_prelude=False, resume_reference=F
                 return result
             first = reference(source_plan, reference_dir, experience=experience, development=development,
                               prelude_scene_owner=review_estimated_scene if estimated_scene_pending else None)
-            if formal and first['status'] in ('scene_revision_required','scene_review_checkpoint_pending'):
+            if formal and first['status'] in ('scene_revision_required','scene_review_checkpoint_pending','scene_owner_pending'):
                 flow['status'] = 'prelude_incomplete'
                 flow['reconstruction_requests'] = first['reconstruction_requests']
                 return flow
@@ -458,16 +458,10 @@ def _run_pipeline(plan_path, output, *, resume_prelude=False, resume_reference=F
 
         kinematic_options = {}
         if formal:
-            from .kinematic_retarget import prepare, SceneRevisionRequired
-            try:
-                target = plan.get('kinematic_target_hand_template') or source_config.get(
-                    'scene_completion',{}).get('robot_template')
-                kinematics = prepare(publication,kinematic_dir,target_hand_template=target)
-            except SceneRevisionRequired as exc:
-                flow.update(status='prelude_incomplete',reconstruction_requests=exc.findings)
-                event('prelude','scene_revision_required',workspace=str(prelude_dir),
-                      publication=str(publication),reconstruction_requests=exc.findings)
-                return flow
+            from .kinematic_retarget import prepare
+            target = plan.get('kinematic_target_hand_template') or source_config.get(
+                'scene_completion',{}).get('robot_template')
+            kinematics = prepare(publication,kinematic_dir,target_hand_template=target)
             kinematic_options['kinematic_delivery'] = kinematics
             flow['edges'].append(dict(source='prelude',destination=stage_owner,revision=0,
                 artifact=str(publication),sha256=digest(publication),payload='Accepted source and actual scene'))

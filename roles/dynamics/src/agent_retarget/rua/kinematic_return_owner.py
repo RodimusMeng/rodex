@@ -1,4 +1,5 @@
 """Use RUA's existing source, FK and workbench tools for initial kinematics and explicit returns."""
+from agent_retarget.storage_pressure import atomic_npz
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -119,9 +120,9 @@ def stage_hand_reset(model, seed, guide_parent, candidates):
     with TemporaryDirectory(dir=candidates,prefix='.hand_reset_') as temporary:
         out=Path(temporary)/'prepared'
         shutil.copytree(guide_parent,out,copy_function=copy_frozen_model_artifact)
-        np.savez_compressed(out/'INITIALIZATION.npz',**raw)
+        atomic_npz(np.savez_compressed, out/'INITIALIZATION.npz',**raw)
         if 'position_command_targets' in guide:
-            np.savez_compressed(out/'reference.npz',**guide)
+            atomic_npz(np.savez_compressed, out/'reference.npz',**guide)
         staged_time=snapshot_before_validation(out/'reference.npz')
         values={'initialization_sha256':verified_digest(out/'INITIALIZATION.npz'),
                 'reference_sha256':verified_digest(out/'reference.npz')}

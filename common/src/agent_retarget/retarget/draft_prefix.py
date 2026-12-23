@@ -3,6 +3,7 @@
 The requested schedule remains authoritative. No suffix is inferred, no
 parent is chosen here and an independent replay never resumes from a seed.
 """
+from agent_retarget.storage_pressure import atomic_npz
 import hashlib
 import json
 import numpy as np
@@ -142,7 +143,7 @@ class DraftPrefix:
 
     def seal(self, output, report):
         path = output/FILE
-        np.savez_compressed(path, endpoints=self.endpoints, states=self.states,maxima=self.maxima)
+        atomic_npz(np.savez_compressed, path, endpoints=self.endpoints, states=self.states,maxima=self.maxima)
         report['input_sha256'][FILE] = verified_digest(path)
         report['diagnostic_prefix_scope'] = self.condition
         if self.reuse:

@@ -1,5 +1,6 @@
 """Durable control checkpoints and independent evaluation, without planner imports."""
-import os, tempfile, time
+from agent_retarget.storage_pressure import atomic_npz
+import time
 from pathlib import Path
 import numpy as np
 from .execution import integration_state, audit_replay
@@ -15,13 +16,7 @@ def checkpoint(path, model, executor, initial, *, timing=None):
     if timing is not None:
         arrays.update(reference_source_time_s=timing.source_at(arrays['time_s']),
             source_clock_knots_s=timing.source_knots,execution_clock_knots_s=timing.execution_knots)
-    temporary=None
-    try:
-        with tempfile.NamedTemporaryFile(dir=path.parent,prefix=path.name+'.',suffix='.partial',delete=False) as f:
-            temporary=Path(f.name);np.savez_compressed(f,**arrays);f.flush();os.fsync(f.fileno())
-        os.replace(temporary,path)
-    finally:
-        if temporary is not None and temporary.exists():temporary.unlink()
+    atomic_npz(np.savez_compressed, path,**arrays)
     return arrays
 
 

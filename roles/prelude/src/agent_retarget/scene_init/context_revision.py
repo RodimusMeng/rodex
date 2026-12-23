@@ -3,6 +3,7 @@
 Tracked source geometry/motion, robot and physics stay unchanged. This is the
 shared host adapter for RUA1 scene completion, not another scene/IK pipeline.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import hashlib
 import json,time
@@ -552,7 +553,7 @@ def _extend_initialization(old,new,original_scene,scene,qpos,qvel,*,source=None,
             states[key]=integration_state(new,current);preserved.append(key)
             if not np.array_equal(states[key],archive[key]):changed_states.append(key)
     if not changed_states:shutil.copy2(parent,scene/'INITIALIZATION.npz')
-    else:np.savez_compressed(scene/'INITIALIZATION.npz',**states)
+    else:atomic_npz(np.savez_compressed, scene/'INITIALIZATION.npz',**states)
     report=json.loads((original_scene/'INITIALIZATION.json').read_text())
     report.update(geometry_only_state_extension=True,original_integration_channels_preserved=not changed_states,
         robot_integration_channels_preserved=True,source_object_initialization_origin='Original source_initial_state verified against source first-frame poses' if source is not None else 'Parent checkpoint',
@@ -1552,7 +1553,7 @@ def prepare(source,source_plan,registrations,robot_template,output,*,collision_p
             shutil.copy2(reference_origin,scene/'ROBOT_REFERENCE.npz')
         else:
             reference.update(qpos=compact_q, qvel=compact_v)
-            np.savez_compressed(scene/'ROBOT_REFERENCE.npz',**reference)
+            atomic_npz(np.savez_compressed, scene/'ROBOT_REFERENCE.npz',**reference)
             inherited_meta['coordinate_layout'] = 'actuator_order' 
         if reference_origin!=old/'ROBOT_REFERENCE.npz' and 'quality' in inherited_meta:
             inherited_meta['previous_raw_scene_ik_diagnostics']=inherited_meta.pop('quality')

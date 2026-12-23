@@ -214,7 +214,10 @@ def sandbox_executable():
 
 
 def worker(folder):
+    from agent_retarget.storage_pressure import wait_for_storage
     request=json.loads((folder/'REQUEST.json').read_text())
+    # Do not spend the sandbox execution timeout waiting for storage.
+    wait_for_storage()
     start=time.monotonic()
     exit_code=None
     status='infrastructure_error'

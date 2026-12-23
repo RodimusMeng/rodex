@@ -1,4 +1,5 @@
 """Bind portable depth measurements to the current Prelude evidence."""
+from agent_retarget.storage_pressure import atomic_npz
 from functools import partial
 
 import numpy as np
@@ -338,7 +339,7 @@ def propose_joint_alignment(host, hand_handle, object_handle, review_handle, own
             hands['relative_depth_revision'] = dict(parent=_bind(paths['hands']), proposal=key)
             hpaths.update(hands=root/'HANDS.json', mano_mesh=root/'MANO_MESHES_CAMERA.npz')
             dump(hpaths['hands'],hands)
-            np.savez_compressed(hpaths['mano_mesh'],**mano)
+            atomic_npz(np.savez_compressed, hpaths['mano_mesh'],**mano)
         if translations:
             opaths['objects'] = root/'OBJECTS.json'
             parent = _bind(paths['objects'])

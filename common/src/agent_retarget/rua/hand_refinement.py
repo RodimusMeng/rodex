@@ -3,6 +3,7 @@
 Original object arrays, scene and source clock are immutable. This is a bounded
 reference-construction step of the existing RUA1, not a dynamics controller.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import numpy as np
@@ -35,7 +36,7 @@ def copy_construction_evidence(source, target):
 
 
 def refine(plan, adapter, parent, output, *, projection_repair=False, prior_session=None,experience=None,development=False,construction_carry=None,owner_handoff=None,
-           retained_preview_extension=None, receipt_repair_package=None):
+           retained_preview_extension=None, receipt_repair_package=None, allow_estimate_revision=False, mounted_target=None):
     from agent_retarget.retarget.stage_source import bind_provided
     from .reference_development import inspect_reference_input
     from .session import continuous_refinement
@@ -97,6 +98,16 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
             if (prior_session.parent/'instance_assignments').is_dir():
                 copy_construction_evidence(prior_session.parent/'instance_assignments',output/'instance_assignments')
             dump(output/'CONSTRUCTION_CARRY.json',carry)
+    from .reference_estimate import mutable_estimates, corrected_poses
+    # Keep the immutable, unmounted scene as the base for derived motion bundles.
+    # Native preview and downstream IK use the exact verified K hand mount.
+    original_scene = getattr(adapter, 'scene', None)
+    def mount_target(item):
+        if mounted_target is not None:
+            item.scene = mounted_target
+            item.admission = dict(item.admission,scene_model_scope='objects_and_mounted_target_hand',
+                                  target_hand_proposal_owner='kinematics')
+    mount_target(adapter)
     baseline=adapter;current={'adapter':adapter,'parent':parent,'revision':0}
     if retained_preview_extension:
         from agent_retarget.retarget.stage_source import load
@@ -242,7 +253,8 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
         m,g,c=estimate_hands(path,clock,raw['camera']['T_world_camera'],baseline.active_hands)
         projected.update(motion=m,geometry=g,path=path,report=raw['translation_refinement'])
         return projected
-    def construct(sigma_s, median_window_s, offsets, reason, _projection=False, _multiview=False,_edited=None):
+    def construct(sigma_s, median_window_s, offsets, reason, _projection=False, _multiview=False,
+                  _edited=None, visual_correction=None):
         from .reference_hand_edits import committed_hand_changes
 
         if not 0<=sigma_s<=.15 or not 0<=median_window_s<=.15 or not reason.strip():
@@ -290,7 +302,24 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
                 delta+=np.stack([np.interp(clock,times,values[:,j]) for j in range(3)],axis=1)
             geometry[side+'_joints']+=delta[:,None,:];motion[side+'_wrist_positions']+=delta
             deltas[side]=dict(max_m=float(np.linalg.norm(delta,axis=1).max()),rms_m=float(np.sqrt(np.mean(delta**2))))
-        for field in ('object_ids','object_transforms','frame_ids','source_time_s','source_nominal_fps','world_from_source'):
+        visual_proof = None
+        if not np.array_equal(motion['object_transforms'], parent_source.motion['object_transforms']):
+            raise ToolFeedbackError('A hand edit changed the current object track')
+        if visual_correction is not None:
+            if not local_visual:
+                raise ToolFeedbackError('The original object track is immutable.')
+            changes = visual_correction['residuals']
+            revised_poses = corrected_poses(motion, base_desc, changes)
+            estimate_note.request('estimated_object_pose', sorted({r['object_id'] for r in changes}),
+                                  visual_correction['image_handles'], reason)
+            estimate_note.output = folder/'ESTIMATE_EVIDENCE.json'
+            ok, message = estimate_note.verify(image_delivery.accepted_evidence())
+            if not ok:
+                raise ToolFeedbackError(message)
+            visual_proof = dict(receipt=str(estimate_note.output), sha256=digest(estimate_note.output),
+                                residuals=changes)
+            motion['object_transforms'] = revised_poses
+        for field in ('object_ids','frame_ids','source_time_s','source_nominal_fps','world_from_source'):
             if field in baseline.motion and not np.array_equal(motion[field],baseline.motion[field]):
                 raise ToolFeedbackError('Original object or clock channel changed')
         if base_desc.get('given_initial_state'):
@@ -298,14 +327,15 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
             initial=load_initial(base_desc['given_initial_state'],source_id=baseline.original_source_id)
             constrain(motion,geometry,initial,base_desc['observation_source_from_reference_source'],baseline.active_hands)
         committed_changes = committed_hand_changes(parent_source, motion, geometry)
-        np.savez_compressed(folder/'MOTION.npz',**motion);np.savez_compressed(folder/'GEOMETRY.npz',**geometry)
+        atomic_npz(np.savez_compressed, folder/'MOTION.npz',**motion);atomic_npz(np.savez_compressed, folder/'GEOMETRY.npz',**geometry)
         report=dict(reason=reason,gaussian_sigma_s=sigma_s,median_window_s=median_window_s,source_coordinate_offsets=offsets,
             changes=deltas,actual_parent_changes=committed_changes,raw_estimates_retained=str(baseline.manifest),
             actual_parent_bundle=str(parent_source.manifest),
             actual_parent_bundle_sha256=digest(parent_source.manifest),
             actual_parent_motion_sha256=digest(parent_source.motion_path),
             actual_parent_geometry_sha256=digest(parent_source.geometry_path),
-            objects_and_clock_unchanged=True,
+            objects_and_clock_unchanged=np.array_equal(motion['object_transforms'],parent_source.motion['object_transforms']),
+            **({'visual_correction':visual_proof} if visual_proof else {}),
             original_hand_GT_loaded=given_initial is not None,initial_hand_GT_only=given_initial is not None,
             post_initial_hand_GT_loaded=False,physics_or_evaluation_changed=False,estimated_not_GT=given_initial is None,
             program_edits=_edited['edits'] if _edited else None,
@@ -325,6 +355,11 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
         # arrays. Preserve its files/history, but do not silently consume it.
         r.pop('native_target_proposal',None)
         r['input_sha256']=dict(base_desc['input_sha256'])
+        if local_visual:
+            r['input_sha256'].update(parent_source.record['input_sha256'])
+            r['input_sha256'][str(parent_source.manifest)] = digest(parent_source.manifest)
+        if visual_proof:
+            r['input_sha256'][visual_proof['receipt']] = visual_proof['sha256']
         if _projection:r['input_sha256'][str(projected['path'])]=digest(projected['path'])
         if _multiview:
             for path in [folder_input/n for n in ('RECONSTRUCTION.json','MOTION.npz','GEOMETRY.npz')]:
@@ -342,7 +377,7 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
             for key in ('motion','geometry'):r.pop(key,None)
             r['input_sha256'][str(folder/'CONTEXT.json')]=digest(folder/'CONTEXT.json')
             dump(folder/'BUNDLE.json',r)
-            shutil.copytree(baseline.scene,folder/'scene',copy_function=copy_frozen_model_artifact)
+            shutil.copytree(original_scene,folder/'scene',copy_function=copy_frozen_model_artifact)
             # Robot compatibility proposals belong to the previous hand input.
             # Reuse the unchanged geometry, not its stale target-hand fit.
             for name in ('ROBOT_REFERENCE.npz','ROBOT_REFERENCE.json','INITIAL_ROBOT_FIT.json'):
@@ -355,6 +390,7 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
         else:
             dump(folder/'SOURCE_DESCRIPTOR.json',r)
             revised=bind_provided(dict(hand_ablation_preparation=str(folder/'SOURCE_DESCRIPTOR.json'),active_hands=baseline.active_hands),folder/'source',plan['manifest'])
+        mount_target(revised)
         prepared=revised.prepare_parent(folder/'prepared')
         current.update(adapter=revised,parent=prepared,revision=n)
         return dict(revision=n,construction=report,inspection=check())
@@ -384,7 +420,7 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
             lambda indices,hand,camera_ids:reconstruct_window(current['adapter'],plan['multiview_hand_observations'],indices,hand,camera_ids),
             obj(dict(indices=dict(type='array',minItems=1,maxItems=8,items=dict(type='integer',minimum=0)),hand=dict(enum=baseline.active_hands),
                 camera_ids=dict(type='array',minItems=2,maxItems=4,items=dict(type='string')))),dict(type='object')))
-    from .reference_repair_request import RepairRequest
+    from .reference_estimate import EstimateEvidence
     def current_image_paths(handles):
         return [(checkpoints.image_paths([h]) if h.startswith('reference_event_') else
             depth_evidence.paths([h]) if h.startswith('estimated_rgbd_') and depth_evidence else
@@ -405,14 +441,41 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
         for session in (session_output, prior_session):
             if session is not None:
                 yield from sorted(Path(session).glob('round_*/model/RECEIVED_IMAGES.json'),reverse=True)
-    repair_request=RepairRequest(current,output/'UPSTREAM_REPAIR_REQUIRED.json',estimated_objects=base_desc.get('estimated_only') is True,
+    estimate_note=EstimateEvidence(current,output/'ESTIMATE_EVIDENCE.json',estimated_objects=base_desc.get('estimated_only') is True,
         image_paths=current_image_paths,witness_receipts=witnessed_model_receipts)
 
-    def bind_repair_image_delivery(delivery):
-        repair_request.image_paths = delivery.paths
+    image_delivery = None
+    def bind_estimate_images(delivery):
+        nonlocal image_delivery
+        image_delivery = delivery
+        estimate_note.image_paths = delivery.paths
 
-    tools.append(repair_request.tool())
-    contract_fields=dict(state=dict(enum=['working','ready','upstream_repair_required']),reason=dict(type='string',minLength=1))
+    local_visual = mounted_target is not None and mutable_estimates(base_desc)
+    if local_visual:
+        # Keep the same operation and the original required arguments. A visual
+        # residual is optional and never advertised for measured objects.
+        xyz = dict(type='array', items=dict(type='number'), minItems=3, maxItems=3)
+        edit = obj(dict(object_id=dict(type='string'), motion_row=dict(type='integer',minimum=1),
+                        translation_m=xyz, rotation_vector_rad=xyz))
+        index = next(i for i,t in enumerate(tools) if t.name=='construct_estimated_hands')
+        previous = tools[index]
+        previous.arguments['properties']['visual_correction'] = obj(dict(
+            image_handles=dict(type='array',items=dict(type='string'),minItems=1),
+            residuals=dict(type='array',items=edit,minItems=1)))
+        def apply(sigma_s, median_window_s, offsets, reason, visual_correction=None):
+            return construct(sigma_s, median_window_s, offsets, reason, visual_correction=visual_correction)
+        tools[index] = Tool(previous.name,
+            'Update the current hand estimate. To correct an observed object tracking error, include '
+            'visual_correction with received original frames and calibrated source-frame residuals at '
+            'zero-based motion rows. Use zero smoothing and empty offsets to retain the hand exactly. '
+            'Keep the initial state and all measured tracks fixed. Corrections remain estimates.',
+            apply, previous.arguments, previous.returns)
+
+    states = ['working', 'ready']
+    if allow_estimate_revision:
+        tools.append(estimate_note.tool())
+        states.append('estimate_correction')
+    contract_fields=dict(state=dict(enum=states),reason=dict(type='string',minLength=1))
     if checkpoints:
         tools.append(Tool('record_reference_observation',
             'Record what received images establish about the named pose, contact or original intent. '
@@ -533,7 +596,7 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
     if depth_evidence:tools.extend(depth_evidence.tools())
 
     def accept(value,seen):
-        if value['state']=='upstream_repair_required':return repair_request.verify(seen)
+        if allow_estimate_revision and value['state']=='estimate_correction':return estimate_note.verify(seen)
         checkpoint_decision=checkpoints.assess(value['findings'],checkpoint_images(seen)) if checkpoints else (True,'')
         if value['state']!='ready':
             clearance = checkpoints.current_clearance() if checkpoints else None
@@ -750,8 +813,7 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
         source_context['clearance_priority'] = (
             'Use the initial clearance handoff to find the earliest blocking interval. '
             'Check the original RGB placement and acting-hand relation at that interval. '
-            'Commit a meaningful source-grounded change through the appropriate layer, or return '
-            'an evidenced upstream repair request if a passive object or support prevents it. '
+            'Fix hand clearance on the current reference. Correct estimates only where the original observations permit. '
             'Use the latest full-clock clearance and preserve source coordination. '
             'The normal checkpoint, image, and end-to-end gates determine delivery.'
         )
@@ -926,20 +988,20 @@ def refine(plan, adapter, parent, output, *, projection_repair=False, prior_sess
         projection_repair=dict(available=projection_repair,prior_session=str(prior_session) if prior_session else None,prior_rounds=len(prior_state['rounds']) if prior_session else 0,prior_last_explanations=[r.get('explanation','') for r in prior_state['rounds'][-3:]] if prior_session else [],reason='MoGe fused wrist translation has large reprojection/depth residuals. Reuse calibrated perspective geometry and original WiLoR articulation; compare actual residuals. New bounded reference repair, not exact transport replay.') if projection_repair else None,
         public_observation=semantic['value'],coordinate_convention='Bound reference source coordinates in metres; inspect_hands/read_hand_window use this convention, which may be the measured primary camera frame. All source/robot/camera transforms are explicit.',
         **(dict(execution_continuation=dict(reason='Host reference-authority field lookup fixed. Failed constructor replayed with exact original model arguments; object/physics/thresholds unchanged.',actual_feedback=restored_feedback)) if resuming and not retained_preview_extension and receipt_repair_package is None else {})),
-        tools=tools,output_schema=contract,instructions='Construct and review the complete motion reference and its target-hand preview for native dynamics. Read attached whole-source observations, then define the interaction inventory. Use full multiview reconstruction when available; inspect its coverage and uncertain endpoints. Inspect named events with original camera views, actual pixel close-ups, native target-hand views and metric distances. A gap requires diagnosis and actual current-input repair code, not a ready claim or repeated unchanged audit. Use window tools to repair wrist AND articulation where warranted; existing smoothing/projection tools are alternatives, not mandatory simplifications. Correct current visual hand estimates here. If an estimated object pose or support is wrong, call request_upstream_reference_repair with received image handles and return upstream_repair_required with empty findings rather than moving the hand to hide it. Asset geometry, measured calibration and source clock remain immutable. Follow engineering_acceptance; link every source_observed_events entry with source_event_ids. Name explicit contact_pairs, including hold_through_event for observed sustained carry. ' + source_review_hint + ' Preserve meaningful contact/motion and full duration. Read or reuse compatible procedures and adapt their inputs locally. After edits re-inspect every planned event on the current reference. Returned images are seen only next round; return working. Findings must explain observed before/during/after contact relations, supporting/idle hands, and initial/final pose. Include all required findings when ready. No physical execution or dynamic success claim.',
+        tools=tools,output_schema=contract,instructions='Construct and review the complete motion reference and its target-hand preview for native dynamics. Read attached whole-source observations, then define the interaction inventory. Use full multiview reconstruction when available; inspect its coverage and uncertain endpoints. Inspect named events with original camera views, actual pixel close-ups, native target-hand views and metric distances. A gap requires diagnosis and actual current-input repair code, not a ready claim or repeated unchanged audit. Use window tools to repair wrist AND articulation where warranted; existing smoothing/projection tools are alternatives, not mandatory simplifications. Correct current visual hand estimates here. ' + ('Bind visual estimate errors to received images with note_estimate_correction. Use estimate_correction to retain the same candidate. ' if allow_estimate_revision else '') + 'Keep reliable object tracks fixed. Asset geometry, measured calibration and source clock remain immutable. Follow engineering_acceptance; link every source_observed_events entry with source_event_ids. Name explicit contact_pairs, including hold_through_event for observed sustained carry. ' + source_review_hint + ' Preserve meaningful contact/motion and full duration. Read or reuse compatible procedures and adapt their inputs locally. After edits re-inspect every planned event on the current reference. Returned images are seen only next round; return working. Findings must explain observed before/during/after contact relations, supporting/idle hands, and initial/final pose. Include all required findings when ready. No physical execution or dynamic success claim.',
         output=session_output,accept=accept,
         on_images_received=current_images_received,
         image_records=lambda:source.image_records()+(checkpoints.image_records() if checkpoints else [])+(original_views.records() if original_views else [])+incoming_owner.records()+(depth_evidence.records() if depth_evidence else []),
         image_paths=current_image_paths,
-        bind_image_delivery=bind_repair_image_delivery,case_inputs=case_inputs,recovery_state=refinement_recovery,
+        bind_image_delivery=bind_estimate_images,case_inputs=case_inputs,recovery_state=refinement_recovery,
         max_rounds=carry['remaining_rounds'] if carry else plan.get('max_rounds',16),program_wall_s=program_wall_s,**continuation)
-    if (session_result.get('value') or {}).get('state')=='upstream_repair_required':
-        session_result['status']='upstream_repair_required';dump(session_output/'SESSION.json',session_result)
+    if allow_estimate_revision and (session_result.get('value') or {}).get('state')=='estimate_correction':
+        session_result['status']='estimate_correction';dump(session_output/'SESSION.json',session_result)
         dump(output/'RETAINED_HAND_STATE.json',dict(bundle=str(current['adapter'].manifest),
             prepared=str(current['parent']),motion_sha256=digest(current['adapter'].motion_path),
             geometry_sha256=digest(current['adapter'].geometry_path),accepted=False))
-        from .reference_repair_request import UpstreamRepairRequired
-        raise UpstreamRepairRequired(repair_request.pending,current['adapter'],current['parent'],output)
+        from .reference_estimate import EstimateCorrection
+        raise EstimateCorrection(estimate_note.pending,current['adapter'],current['parent'],output)
     if not check()['reference_trusted']:raise ToolFeedbackError('Estimated hand construction budget exhausted; all original evidence retained')
     if grounding:
         if session_result.get('status')!='stage_complete':

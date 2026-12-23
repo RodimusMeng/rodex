@@ -4,6 +4,7 @@ OpenCV supplies local feature matching and triangulation; the existing RGB-D
 RANSAC/SVD estimator fits the resulting points. No source object trajectories,
 colours, category IDs, estimated support heights or task scores are read.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from itertools import combinations
 import json,time
@@ -128,7 +129,7 @@ def reconstruct(manifest,regions,output,*,matching_plane_prior=None):
         surfaces.append(dict(surface_id=surface['surface_id'],role=surface['role'],status='estimated_metric_plane',normal_world=n.tolist(),offset_plane_equation_m=float(d),point_count=len(xyz),inlier_fraction=fit['inlier_fraction'],p95_fit_error_m=fit['p95_fit_error_m'],points_world_bbox_m=np.array([inliers.min(0),inliers.max(0)]).tolist(),finite_polygon_world_m=polygon.tolist(),pairs=pairs,pair_planes=pair_planes,appearance_rectification=rectification,
             scope='Calibrated RGB triangulation estimate from attributed visible regions, not measured depth or GT tabletop; finite convex inlier footprint, planar interpolation across occlusions uncertain'))
     if any(digest(p)!=s for p,s in frozen.items()):raise ValueError('Source geometry inputs changed')
-    np.savez_compressed(output/'POINTS.npz',**all_arrays)
+    atomic_npz(np.savez_compressed, output/'POINTS.npz',**all_arrays)
     dump(output/'SURFACES.json',dict(schema='dex-calibrated-multiview-surfaces-v1',surfaces=surfaces,configuration=cfg,input_sha256=frozen,points_sha256=digest(output/'POINTS.npz'),program_sha256=digest(__file__),wall_s=time.monotonic()-start,ground_truth_trajectory_used=False,measured_depth_used=False,retarget_results_used=False,physical_model_modified=False))
     print(output/'SURFACES.json',flush=True)
     return surfaces

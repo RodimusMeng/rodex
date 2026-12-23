@@ -78,9 +78,15 @@ def retained_owner_state(files, plan):
     session = json.loads(files['hand_session'].read_text())
     request = json.loads(files['diagnosis'].read_text())
     hand_work = files['hand_session'].parents[1]
+    status = session.get('status')
+    if status == 'estimate_correction':
+        if (files['diagnosis'].name != 'ESTIMATE_EVIDENCE.json'
+                or request.get('owner') not in ('estimated_object_pose','source_frame_conversion')):
+            raise ValueError('The local estimate has no matching evidence.')
+    elif status != 'upstream_repair_required':
+        raise ValueError('Unknown retained observation state')
     if (files['diagnosis'].parent != hand_work or files['retained_hand_state'].parent != hand_work
-            or session.get('status') != 'upstream_repair_required'
-            or (session.get('value') or {}).get('state') != 'upstream_repair_required'
+            or (session.get('value') or {}).get('state') != status
             or not request.get('evidence_packet')):
         raise ValueError('A successful same-role diagnosis and sealed received images are required')
     bundle = Path(state['bundle'])
@@ -96,7 +102,7 @@ def retained_owner_state(files, plan):
     parent = Path(state['prepared']).resolve()
     if digest(parent/'model.mjb') != digest(adapter.scene/'model.mjb'):
         raise ValueError('Retained hand state and prepared contact model disagree')
-    return dict(parent=parent, adapter=adapter, upstream_repair=request, hand_work=str(hand_work))
+    return dict(parent=parent, adapter=adapter, estimate_evidence=request, hand_work=str(hand_work))
 
 
 def scene_guidance_root(original, source, prepared):

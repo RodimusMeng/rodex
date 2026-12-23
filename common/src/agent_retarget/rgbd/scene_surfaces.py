@@ -4,6 +4,7 @@ Reuse the existing metric plane estimator and SciPy's convex hull. Surface
 orientation is measured, not classified as a table/wall by a task rule. The
 existing collider thickness and full-source depth tolerances are unchanged.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from .rgbd_contract import intrinsics_at, geometry_sources
 import json
@@ -175,7 +176,7 @@ def fit_surfaces(manifest, gravity, patches, output, *, camera_trajectory=None, 
         all_frame_checks=rows, source_leaf_hashes=leaves, physical_feasibility_established=False,
         geometry_input_sources=geometry_sources(m)))
     write(output/'REQUEST.json', dict(patches=patches))
-    np.savez_compressed(output/'MEASURED_FACTORS.npz', **measurements)
+    atomic_npz(np.savez_compressed, output/'MEASURED_FACTORS.npz', **measurements)
     overlays = []
     for index in sorted(source_indices):
         rgb, _ = read_frame(manifest, m, index)

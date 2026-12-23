@@ -5,6 +5,7 @@ metric faces; a bounded shape prior supplies only unseen depth. Every candidate
 is checked against the complete measured depth stream before physical use.
 No object trajectory, rollout, GT or physics parameters enter this estimator.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from .rgbd_contract import intrinsics_at, geometry_sources
 import itertools
@@ -238,7 +239,7 @@ def fit_cuboid(manifest, gravity, regions, top_edges, hidden_depth_ratio, output
         geometry_input_sources=geometry_sources(m),
         interpretation='Consistency with the attributed depth input cannot establish unseen shape, GT accuracy or dynamic feasibility')
     write(output/'DEPTH_CHECK.json',check)
-    np.savez_compressed(output/'MEASURED_FACTORS.npz',face_points_camera_m=inliers,edge_points_camera_m=boundary)
+    atomic_npz(np.savez_compressed, output/'MEASURED_FACTORS.npz',face_points_camera_m=inliers,edge_points_camera_m=boundary)
     write(output/'REQUEST.json',dict(regions=regions,top_edges=top_edges,hidden_depth_ratio=hidden_depth_ratio))
     overlays=[]
     for i in sorted(set(source_indices)):

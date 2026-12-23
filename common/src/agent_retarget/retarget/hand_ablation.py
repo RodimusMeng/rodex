@@ -4,6 +4,7 @@ The exporter opens only an allowlist of original object/clock arrays. Neither
 MANO labels, original hand geometry, old robot IK nor solved controls are used.
 The common stage-source, IK, solver, publication and evaluation paths remain.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import shutil
@@ -91,8 +92,8 @@ def export(original_preparation, hand_path, output, *, active_hands=('left','rig
     motion.update(additions)
     # Object arrays retain their exact bytes/axis and original source convention.
     output.mkdir(parents=True,exist_ok=False)
-    np.savez_compressed(output/'MOTION.npz', **motion)
-    np.savez_compressed(output/'GEOMETRY.npz', **geometry)
+    atomic_npz(np.savez_compressed, output/'MOTION.npz', **motion)
+    atomic_npz(np.savez_compressed, output/'GEOMETRY.npz', **geometry)
     dump(output/'HAND_COMPLETION.json', completion)
     context_path = root/'release_task_context.json'
     source_context = json.loads(context_path.read_text())

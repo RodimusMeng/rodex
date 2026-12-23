@@ -3,6 +3,7 @@
 Extraction belongs to the host. The generation tool receives INITIAL_STATE.json,
 never an annotation archive or an object exposing its subsequent frames.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json,zipfile
 import numpy as np
@@ -114,7 +115,7 @@ def bind_bundle(bundle,plan):
     with np.load(bundle/'GEOMETRY.npz',allow_pickle=False) as z:g={k:z[k].copy() for k in z.files}
     velocity=None if record.get('given_original_initialization') else velocity_proposal(m)
     report=constrain(m,g,value,record['observation_source_from_reference_source'],record['active_hands'])
-    np.savez_compressed(bundle/'MOTION.npz',**m);np.savez_compressed(bundle/'GEOMETRY.npz',**g)
+    atomic_npz(np.savez_compressed, bundle/'MOTION.npz',**m);atomic_npz(np.savez_compressed, bundle/'GEOMETRY.npz',**g)
     # A writable candidate may already bind its own program output. Reasserting
     # the supplied endpoint creates a new version of that SAME local artifact;
     # refresh only its self-binding, never a prior input's immutable hash.

@@ -3,6 +3,7 @@
 Generation references never become independent evaluation truth. Missing hands,
 objects and clock/calibration readiness remain explicit, not filled from GT.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import argparse
 import hashlib
@@ -55,7 +56,7 @@ class EstimatedReferenceProvider:
 
     def write(self,output):
         output=Path(output);output.mkdir(parents=True,exist_ok=True);sample=self.sample()
-        np.savez_compressed(output/'GENERATION_REFERENCE.npz',**{k:v for k,v in sample.items() if isinstance(v,np.ndarray)})
+        atomic_npz(np.savez_compressed, output/'GENERATION_REFERENCE.npz',**{k:v for k,v in sample.items() if isinstance(v,np.ndarray)})
         blockers=[]
         if not self.objects:blockers.append('Object pose branch not supplied')
         elif not sample['object_valid'].all():blockers.append('Some object poses remain missing; main dense-reference path cannot silently consume them')

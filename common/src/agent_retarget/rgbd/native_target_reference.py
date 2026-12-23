@@ -1,4 +1,5 @@
 """Version-bound target-hand proposals; never replace human motion with IK."""
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json,shutil
 import numpy as np
@@ -213,7 +214,7 @@ def preserve_native_windows(source, prepared):
         return None
     current['position_command_targets'] = commands
     temporary = prepared/'.reference_edited_windows.npz'
-    np.savez_compressed(temporary, **current)
+    atomic_npz(np.savez_compressed, temporary, **current)
     temporary.replace(prepared/'reference.npz')
     metadata = json.loads((prepared/'protocol.json').read_text())
     metadata['reference_sha256'] = digest(prepared/'reference.npz')
@@ -286,7 +287,7 @@ def preserve_unchanged_hand(source, prepared, hand, reason, output):
     current['position_command_targets'] = current_commands
     parent = output/'prepared'
     shutil.copytree(prepared, parent, copy_function=copy_frozen_model_artifact)
-    np.savez_compressed(parent/'reference.npz', **current)
+    atomic_npz(np.savez_compressed, parent/'reference.npz', **current)
     protocol = json.loads((parent/'protocol.json').read_text())
     protocol['reference_sha256'] = digest(parent/'reference.npz')
     dump(parent/'protocol.json',protocol)

@@ -9,6 +9,8 @@ from agent_retarget import decision_call
 
 def check_headroom(directory, state):
     """Make space for the next atomic session update before reserving a request."""
+    from agent_retarget.storage_pressure import wait_for_storage
+    wait_for_storage()
     space=os.statvfs(directory)
     expected=len(json.dumps(state).encode())+1024*1024
     if space.f_bavail*space.f_frsize<expected:

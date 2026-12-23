@@ -126,14 +126,17 @@ def prepared_transport_state(output, plan, *,terminal_wait=None,static_preparati
             continue
         result = call['feedback']['value']
         name = call['name']
+        # Old tool names are understood only while reading a sealed receipt.
+        if name == 'repair_upstream_reference':
+            name = 'revise_visual_estimate'
         if name not in {'prepare_reference', 'prepare_provided_reference', 'inspect_prepared_reference',
-                        'repair_upstream_reference', 'continue_grounded_reference'}:
+                        'revise_visual_estimate', 'continue_grounded_reference'}:
             continue
         fields = {
             'prepare_reference': ['scene_handle', 'active_hands', 'hand_translation_camera_m', 'reason'],
             'prepare_provided_reference': ['reason'],
             'inspect_prepared_reference': ['candidate_handle', 'reference_frame_indices'],
-            'repair_upstream_reference': ['candidate_handle', 'scene_handle', 'reason', 'reference_procedure'],
+            'revise_visual_estimate': ['candidate_handle', 'scene_handle', 'reason', 'reference_procedure'],
             'continue_grounded_reference': ['candidate_handle', 'reason'],
         }[name]
         arguments = dict(zip(fields, call['args']))
@@ -158,7 +161,7 @@ def prepared_transport_state(output, plan, *,terminal_wait=None,static_preparati
                             and recorded['geometry_sha256'] == digest(state['adapter'].geometry_path)):
                         item.update(state)
             continue
-        if name == 'repair_upstream_reference':
+        if name == 'revise_visual_estimate':
             value = result['inspection']
             expected_inspection = value['reference_inspection']
             matches = [folder for folder in (output/'reference_revisions').glob(f'{handle}_*')
@@ -177,24 +180,25 @@ def prepared_transport_state(output, plan, *,terminal_wait=None,static_preparati
             item = dict(folder=folder, parent=folder/'prepared', adapter=load_source(folder/'inputs'),
                         scene_handle=result['scene_handle'], upstream_revision=int(folder.name.rsplit('_', 1)[1]))
             prepared[handle] = item
-        if name in {'prepare_reference', 'repair_upstream_reference'} and result.get('upstream_repair') and plan.get('prelude_handoff'):
+        evidence = result.get('estimate_evidence', result.get('upstream_repair'))
+        if name in {'prepare_reference', 'revise_visual_estimate'} and evidence and plan.get('prelude_handoff'):
             from .reference_owner_handoff import retained_owner_state
 
             hand_work = item['folder']/'hand_refinement'
             state = retained_owner_state(dict(
                 hand_session=hand_work/'session/SESSION.json',
                 retained_hand_state=hand_work/'RETAINED_HAND_STATE.json',
-                diagnosis=hand_work/'UPSTREAM_REPAIR_REQUIRED.json',
+                diagnosis=hand_work/('ESTIMATE_EVIDENCE.json' if 'estimate_evidence' in result else 'UPSTREAM_REPAIR_REQUIRED.json'),
             ), plan)
-            request = dict(result['upstream_repair'])
+            request = dict(evidence)
             # The bridge's local aliases are resolved again against its receipts.
             request.pop('owner_image_handles', None)
-            if (request != state['upstream_repair']
+            if (request != state['estimate_evidence']
                     or digest(item['adapter'].observed_scene) != digest(state['adapter'].observed_scene)):
                 raise ValueError('Retained owner repair differs from the recorded tool result or scene')
             item.update(state)
             item.setdefault('upstream_revision', 0)
-        elif name in {'prepare_reference', 'repair_upstream_reference'}:
+        elif name in {'prepare_reference', 'revise_visual_estimate'}:
             state = _interrupted_hand_state(item['folder']/'hand_refinement', item)
             if state is not None:
                 item.update(state)
@@ -229,14 +233,15 @@ def prepared_transport_state(output, plan, *,terminal_wait=None,static_preparati
             session = work/'session/SESSION.json'
             if not session.is_file():
                 continue
-            if json.loads(session.read_text())['status'] != 'upstream_repair_required':
+            status = json.loads(session.read_text())['status']
+            if status not in ('estimate_correction', 'upstream_repair_required'):
                 state = _interrupted_hand_state(work, item)
                 if state is not None:
                     item.update(state)
                 continue
             state = retained_owner_state(dict(hand_session=session,
                 retained_hand_state=work/'RETAINED_HAND_STATE.json',
-                diagnosis=work/'UPSTREAM_REPAIR_REQUIRED.json'), plan)
+                diagnosis=work/('ESTIMATE_EVIDENCE.json' if status == 'estimate_correction' else 'UPSTREAM_REPAIR_REQUIRED.json')), plan)
             if (digest(item['adapter'].observed_scene) != digest(state['adapter'].observed_scene)
                     or digest(item['parent']/'model.mjb') != digest(state['parent']/'model.mjb')):
                 raise ValueError('Grounding continuation changed its bound physical scene')

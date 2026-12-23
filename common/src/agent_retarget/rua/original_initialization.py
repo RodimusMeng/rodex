@@ -5,6 +5,7 @@ input. This is a provided-scene condition, not RGB-only scene reconstruction.
 Only whitelisted static files and three native initialization states cross the
 boundary. Original reference/control trajectories never become capabilities.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import hashlib,json,shutil
 import numpy as np
@@ -41,7 +42,7 @@ def export(preparation,output):
     if any(v.ndim!=1 or not np.isfinite(v).all() for v in states.values()):raise ValueError('Invalid original native initialization')
     # Keep exactly the actual native states. Drop preparation time-series too:
     # no ctrl/qpos/qvel sequence or original reference trajectory is copied.
-    np.savez_compressed(output/'INITIALIZATION.npz',**states);files['INITIALIZATION.npz']=digest(output/'INITIALIZATION.npz')
+    atomic_npz(np.savez_compressed, output/'INITIALIZATION.npz',**states);files['INITIALIZATION.npz']=digest(output/'INITIALIZATION.npz')
     initial_record=json.loads((parent/'INITIALIZATION.json').read_text())
     initial_record.update(initialization_sha256=files['INITIALIZATION.npz'],
         given_original_native_initialization=True,original_initialization_archive_sha256=digest(initial),
@@ -110,7 +111,7 @@ def bind(estimated_bundle,initial_state,given_initialization,output):
     relation=np.asarray(record['observation_source_from_reference_source'],float)
     canonical=np.array([[1.,0,0,0],[0,0,-1.,0],[0,1.,0,0],[0,0,0,1.]])
     motion['world_from_source']=canonical@relation
-    np.savez_compressed(output/'MOTION.npz',**motion)
+    atomic_npz(np.savez_compressed, output/'MOTION.npz',**motion)
     scene=output/'PROVIDED_SCENE.json'
     dump(scene,dict(schema='dex-provided-initial-native-scene-v1',state='provided',
         given_initialization=str(given_initialization),given_initialization_sha256=digest(given_initialization),

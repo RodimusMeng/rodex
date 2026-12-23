@@ -32,7 +32,7 @@ def same_source_operation(previous, current):
 
 
 @timed("dynamics")
-def run(reference, output, *, review_source=True, baseline=None, resume=False, retained_adoption=None,
+def run(reference, output, *, review_source=True, baseline=None, resume=False,
         kinematic_delivery=None, reviewed_delivery_selection=None, workbench_predecessors=(),
         runtime_epoch=None, verify_runtime_epoch=False, edit_prior_replay=False):
     from .harness_audit import grade_native_outcome
@@ -67,8 +67,6 @@ def run(reference, output, *, review_source=True, baseline=None, resume=False, r
         earlier = _replay_state(baseline)
         if edit_prior_replay:
             earlier['start_as_control_parent'] = True
-    if retained_adoption is not None and (resume or not operation or not review_source):
-        raise ValueError('Retained native adoption starts a distinct reviewed native owner.')
     if resume and (not operation or not review_source):
         raise ValueError('Resume the native operation session with its original reviewed source task card')
     recorded = output/'NATIVE_DYNAMICS_INPUT.json'
@@ -138,8 +136,6 @@ def run(reference, output, *, review_source=True, baseline=None, resume=False, r
         request['source_operation']=operation.overview()
     if earlier:
         request['baseline_native_replay']=earlier
-    if retained_adoption is not None:
-        request['retained_adoption']=retained_adoption
     if reviewed_delivery_selection is not None:
         if not operation or not review_source:
             raise ValueError('Bind reviewed delivery selection to the native source operation.')
@@ -182,7 +178,7 @@ def run(reference, output, *, review_source=True, baseline=None, resume=False, r
         from .native_operation_cycle import NativeOperationCycle
 
         cycle=NativeOperationCycle(source,operation,prepared,protocol,output/'operation_cycle',
-                baseline=earlier,resume=resume,max_rounds=3 if retained_adoption is not None else 10)
+                baseline=earlier,resume=resume,max_rounds=10)
         published = None
 
         def publish_result(session):
@@ -194,8 +190,6 @@ def run(reference, output, *, review_source=True, baseline=None, resume=False, r
                           operation_rounds=[cycle._feedback(row) for row in cycle.trials.values()],
                           operation_session=str(cycle.root/'session/SESSION.json'),
                           execution={}, source_review=None, result_path=None)
-            if retained_adoption is not None:
-                result['retained_adoption']=retained_adoption
             if trial:
                 path = Path(trial['result']['path'])
                 result.update(json.loads(path.read_text()), result_path=str(path))
@@ -213,11 +207,7 @@ def run(reference, output, *, review_source=True, baseline=None, resume=False, r
         cycle.runtime_epoch=runtime_epoch
         cycle.verify_runtime_epoch=verify_runtime_epoch
         cycle.publish_selected=publish_result
-        if retained_adoption is not None:
-            cycle.adopt_retained_source_reassessment(retained_adoption)
-            session=cycle.run_retained_adoption()
-        else:
-            session=cycle.run()
+        session=cycle.run()
         if verify_runtime_epoch:
             return session
         return published if published is not None else publish_result(session)

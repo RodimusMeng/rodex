@@ -1,4 +1,5 @@
 """Recompile an existing scene with new hand templates and an unchanged passive scene."""
+from agent_retarget.storage_pressure import atomic_npz
 import argparse
 import json
 from pathlib import Path
@@ -379,12 +380,12 @@ def prepare(parent, templates, output, *, execution=None, review=None, geometry_
         dump(target/'BINDINGS.json', bindings)
         if background:
             dump(target/'BACKGROUND_BINDINGS.json', background)
-        np.savez(target/'INITIALIZATION.npz', **states)
+        atomic_npz(np.savez, target/'INITIALIZATION.npz', **states)
         dump(target/'INITIALIZATION.json', dict(kind='new_hand_unfitted', passive_positions_and_velocities_preserved=True,
                                                 original_hand_state_reused=False, contact_warmstart_reinitialized=True,
                                                 simulation_steps=0))
         if not geometry_only:
-            np.savez(target/'OBJECT_REFERENCE.npz', **source)
+            atomic_npz(np.savez, target/'OBJECT_REFERENCE.npz', **source)
         protocol_path = parent/'protocol.json'
         protocol = _read(protocol_path) if not geometry_only or protocol_path.is_file() else {}
         if geometry_only:

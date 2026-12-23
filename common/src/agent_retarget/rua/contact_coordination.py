@@ -1,4 +1,5 @@
 """Six-actor native kinematic contact evidence, never a grasp-success oracle."""
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import os
@@ -167,13 +168,18 @@ def _read_geometry_cache(cache, binding):
 
 
 def _write_geometry_cache(cache, binding, arrays, diagnostics):
+    from agent_retarget.storage_pressure import durable_write
+    return durable_write(_commit_geometry_cache, cache, binding, arrays, diagnostics)
+
+
+def _commit_geometry_cache(cache, binding, arrays, diagnostics):
     from agent_retarget.common import digest, dump
 
     cache.mkdir(parents=True, exist_ok=True)
     with tempfile.NamedTemporaryFile(dir=cache, suffix='.npz', delete=False) as stream:
         partial = Path(stream.name)
         try:
-            np.savez_compressed(stream, **arrays)
+            atomic_npz(np.savez_compressed, stream, **arrays)
             stream.flush()
             sha = digest(partial)
             os.replace(partial, cache/'GEOMETRY.npz')
@@ -301,7 +307,7 @@ def audit(preview,hand,object_id,interval_s,output,*,near_band_m=.008,geometry_c
             unknown_actors=[a for k,a in enumerate(ACTORS) if distance_kind[i,k]==0 or (distance_kind[i,k]==2 and distances[i,k]<=near_band_m)]))
         previous=near
     relative_position=np.einsum('tij,tj->ti',palms[:,:3,:3].transpose(0,2,1),poses[:,:3,3]-palms[:,:3,3])
-    np.savez_compressed(output/'MEASUREMENTS.npz',time_s=clock,actor_names=np.asarray(ACTORS),
+    atomic_npz(np.savez_compressed, output/'MEASUREMENTS.npz',time_s=clock,actor_names=np.asarray(ACTORS),
         signed_actor_surface_distance_m=distances,distance_kind_unknown_exact_lower_bound=distance_kind,object_poses_world=poses,palm_poses_world=palms,
         material_actor_names=np.asarray(available_names),object_support_signed_distance_m=support_distance,
         object_support_geom_id=support_id,**measure)

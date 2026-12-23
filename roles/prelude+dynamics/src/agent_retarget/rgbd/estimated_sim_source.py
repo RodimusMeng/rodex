@@ -3,6 +3,7 @@
 Reuses shared scene preparation, robot conventions, budget, optimizer and replay.
 It does not impersonate a frozen OakInk/HOT3D record or synthesize a missing hand.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from agent_retarget.common import copy_frozen_model_artifact
 import json
@@ -117,6 +118,9 @@ class EstimatedSimSource(PreparedSource):
         self.admission=dict(eligible=not self.diagnostic,reasons=['Unpublished RUA candidate; execution is diagnostic'] if self.diagnostic else [],source_kind='estimated_RGBD',
             clock_verified=False,declared_playback_fps=30,full_selected_source=True,
             generation_reference_is_GT=False)
+        if receipt.get('scene_model_scope')=='objects_only':
+            self.admission.update(scene_model_scope='objects_only',target_hand_proposal_owner='kinematics',
+                                  target_hand_ik_executed=False)
         self.admission.update(input_condition=self.input_condition,initial_state_is_GT=bool(receipt.get('given_initial_state')),
             generation_trajectory_after_initial_is_GT=False)
 
@@ -154,7 +158,8 @@ class EstimatedSimSource(PreparedSource):
                 physical_model_sha256=sha(folder/'model.mjb'),initialization_sha256=sha(folder/'INITIALIZATION.npz'),
                 reference_kind='Complete attributed source reference; target-hand proposal not yet generated',
                 target_hand_proposal_owner='retarget',input_condition=self.input_condition,
-                evaluation_reference_kind='estimated_generation_reference',peer_benchmark_comparable=False))
+                evaluation_reference_kind='estimated_generation_reference',peer_benchmark_comparable=False,
+                **({'scene_model_scope':'objects_only'} if self.admission.get('scene_model_scope')=='objects_only' else {})))
             from agent_retarget.rua.trajectory_lineage import ensure
             self.original_guidance_root=getattr(self,'original_guidance_root',None) or folder/'original_guidance'
             ensure(folder,self,self.original_guidance_root)
@@ -188,10 +193,13 @@ class EstimatedSimSource(PreparedSource):
         from agent_retarget.scene_init.downstream import canonical_targets,project_configuration
         self.scene.mkdir(parents=True,exist_ok=False)
         receipt=json.loads(self.manifest.read_text())
-        if not receipt.get('robot_template'):
-            raise ValueError('Supply an explicit immutable robot-only template; no implicit dataset/runtime lookup')
-        robot=Path(receipt['robot_template'])
-        if sha(robot)!=receipt['robot_template_sha256']:raise ValueError('Robot template changed')
+        geometry_only = receipt.get('scene_model_scope')=='objects_only'
+        robot=None
+        if not geometry_only:
+            if not receipt.get('robot_template'):
+                raise ValueError('Supply an explicit immutable robot-only template; no implicit dataset/runtime lookup')
+            robot=Path(receipt['robot_template'])
+            if sha(robot)!=receipt['robot_template_sha256']:raise ValueError('Robot template changed')
         collisions={};records={}
         library=receipt.get('physical_assets',{})
         compiled_rigid = receipt.get('compiled_rigid_collisions', {})
@@ -251,12 +259,12 @@ class EstimatedSimSource(PreparedSource):
         result=prepare_scene(robot,self.motion,self.context,self.meshes,collisions,library,self.scene,
                              registered_background=background,
                              observed_supports=self.observed_scene,diagnostic_observed_scene=self.diagnostic,
-                             arena_ground=self.arena_ground,activate_hand_contacts=os.environ.get('DEX_RUA_LIVE_RUNTIME')=='1',
+                             arena_ground=self.arena_ground,activate_hand_contacts=not geometry_only and os.environ.get('DEX_RUA_LIVE_RUNTIME')=='1',
                              tracked_asset_appearance=appearance)
         if not result['prepared']:raise ValueError('Estimated physical scene could not be prepared')
         model=result['model'];q=result['initial_qpos'].copy()
         live=os.environ.get('DEX_RUA_LIVE_RUNTIME')=='1'
-        if live:
+        if live and not geometry_only:
             from agent_retarget.retarget.hand_model import verify_object_contact_paths
 
             contact=verify_object_contact_paths(model,result['bindings'],self.active_hands)
@@ -267,8 +275,8 @@ class EstimatedSimSource(PreparedSource):
         # Geometry settling precedes target-hand fitting. In a visual-only
         # scene neither neutral template hand has an observed pose yet.
         from agent_retarget.retarget.robot_binding import hands
-        robot_hands=hands(model)
-        if not set(self.active_hands)<=set(robot_hands):
+        robot_hands={} if geometry_only else hands(model)
+        if not geometry_only and not set(self.active_hands)<=set(robot_hands):
             raise ValueError('Robot template missing one or more observed hand sides')
         park_geometry_only=live and not receipt.get('given_initial_state')
         parked=set(robot_hands) if park_geometry_only else set(robot_hands)-set(self.active_hands)
@@ -308,6 +316,9 @@ class EstimatedSimSource(PreparedSource):
             profile='registered-native-and-flash-coacd32' if library else 'flash-coacd32-pinned',objects=records,
             initial_state_origin='geometry_preparation_before_target_hand_adaptation',
             original_preparation_scene=str(self.scene.resolve())))
+        if geometry_only:
+            self.admission.update(physical_model_sha256=sha(self.scene/'model.mjb'),
+                                  initial_state_sha256=sha(self.scene/'INITIALIZATION.npz'))
         write(self.scene/'INPUT_ADMISSION.json',self.admission)
         # Keep mesh provider consistent when a new process reopens this bundle.
         write(self.scene/'ESTIMATED_MESHES.json',{k:str(v) for k,v in self.meshes.items()})
@@ -344,7 +355,7 @@ def prepare_robot_proposal(self, output):
         raise ValueError('Target-hand preparation changed passive initial state')
     initial['episode_initial_state']=integration_state(model,data)
     shutil.copy2(scene/'INITIALIZATION.npz',scene/'GEOMETRY_INITIALIZATION.npz')
-    if not given:np.savez_compressed(scene/'INITIALIZATION.npz',**initial)
+    if not given:atomic_npz(np.savez_compressed, scene/'INITIALIZATION.npz',**initial)
     old_initial=json.loads((scene/'INITIALIZATION.json').read_text())
     write(scene/'INITIALIZATION.json',dict(old_initial,target_hand_owner='retarget',
         robot_initial_state_resolved=True,passive_initial_state_unchanged=True,
@@ -353,7 +364,7 @@ def prepare_robot_proposal(self, output):
     reference,quality=robot_ik(model,data.qpos.copy(),self.motion,self.geometry,
         initial=False,active_hands=self.active_hands,freeze_passive=True,preserve_initial=given)
     write(scene/'INITIAL_ROBOT_FIT.json',fit)
-    np.savez_compressed(scene/'ROBOT_REFERENCE.npz',**reference)
+    atomic_npz(np.savez_compressed, scene/'ROBOT_REFERENCE.npz',**reference)
     try:
         self.scene=scene
         parent=self.prepare_parent(output/'prepared')

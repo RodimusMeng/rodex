@@ -4,6 +4,7 @@ Human estimates and object motion are read-only. A fixed finger posture during
 an observed hold is a robot reference, not a weld, locked physical DOF, object
 force, or replacement for dynamic execution. Every resulting frame is audited.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json,shutil
 import numpy as np
@@ -112,7 +113,7 @@ def propose(preview,hand,object_id,anchor_time_s,phase_s,actors,output,*,evidenc
         with np.load(root/'INITIALIZATION.npz',allow_pickle=False) as z:native=restore_integration_state(model,z['episode_initial_state'])
         reference['position_command_targets']=command_targets(model,q,native.ctrl)
     parent=output/'prepared';shutil.copytree(root,parent)
-    np.savez_compressed(parent/'reference.npz',**reference)
+    atomic_npz(np.savez_compressed, parent/'reference.npz',**reference)
     protocol=json.loads((parent/'protocol.json').read_text());protocol['reference_sha256']=digest(parent/'reference.npz')
     protocol['target_hand_adaptation']=dict(receipt=str(output/'NATIVE_GRASP_FOLLOW.json'),
         authority='Operator-guided observation-backed Sharpa target proposal; no physics or human GT edits')

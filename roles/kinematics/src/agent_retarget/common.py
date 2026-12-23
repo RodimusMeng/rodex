@@ -10,6 +10,11 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[2]
 
 def atomic_text(path, text):
+    from agent_retarget.storage_pressure import durable_write
+    return durable_write(_atomic_text, path, text)
+
+
+def _atomic_text(path, text):
     """Commit a text artifact and its rename before acknowledging the write."""
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True)
     temporary=None

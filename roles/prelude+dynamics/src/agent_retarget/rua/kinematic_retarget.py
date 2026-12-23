@@ -39,6 +39,11 @@ def read_effective_source(result, reference):
             resolved.get('source_task_card') != original.get('source_task_card') or
             resolved.get('kinematic_parent') != _binding(reference)):
         raise ValueError('Grounded hand belongs to a different source or lacks engineering acceptance')
+    if mount := result.get('target_hand_mount'):
+        signed = kinematic_mount.source_artifacts(original,Path(original['prepared']).resolve())
+        if signed is None:
+            raise ValueError('No bound object scene for the grounded hand mount')
+        kinematic_mount.verify_prepared(kinematic_mount.read(mount,signed),Path(resolved['prepared']))
     return resolved
 
 
@@ -62,7 +67,7 @@ def _check_scene(source, workspace):
             return
         findings = published_pair_findings(source, workspace)
         if findings:
-            raise SceneRevisionRequired(findings)
+            raise ValueError('Cannot bind this earlier scene evidence to the kinematic input: '+str(findings))
     elif plan := source.get('prelude_scene_plan'):
         from .prelude import read_compiled_estimate, retained_estimate_findings
         if _binding(plan['path']) != plan or source['input_sha256'].get(plan['path']) != plan['sha256']:
@@ -70,15 +75,15 @@ def _check_scene(source, workspace):
         config = json.loads(Path(plan['path']).read_bytes())
         accepted = read_compiled_estimate(config)
         if (accepted['manifest'] != _binding(source['manifest']) or
-                verified_digest(Path(accepted['prepared'])/'model.mjb') != verified_digest(Path(source['prepared'])/'model.mjb')):
+                any(verified_digest(Path(accepted['prepared'])/name) != verified_digest(Path(source['prepared'])/name)
+                    for name in ('model.mjb','INITIALIZATION.npz','BINDINGS.json'))):
             raise ValueError('The published kinematic model differs from the accepted Prelude model')
         findings = retained_estimate_findings(config,accepted,workspace)
         if findings:
-            raise SceneRevisionRequired(findings)
+            raise ValueError('Cannot bind this earlier scene evidence to the kinematic input: '+str(findings))
     elif source.get('source_kind') == 'estimated_reference':
-        raise SceneRevisionRequired([dict(role='Prelude',status='uncertain',task_relevant=True,
-            explanation='The archived estimate has no bound independent review of its compiled scene.',
-            required_change='Reuse the existing coarse tracks and compiled model in the Prelude scene reviewer.')])
+        raise ValueError('The archived estimate has no bound decision for this compiled scene.')
+
 
 def read_prepared(receipt, reference, *, scene_workspace=None, return_source=False):
     path = Path(receipt['path']).resolve(strict=True)
@@ -109,12 +114,6 @@ def read_prepared(receipt, reference, *, scene_workspace=None, return_source=Fal
             artifacts is not None or verified_digest(original/'model.mjb') != result['prepared_sha256']['model.mjb']):
         raise ValueError('Kinematic and Prelude compiled model differ without a verified hand mount')
     return (prepared, effective) if return_source else prepared
-
-
-class SceneRevisionRequired(ValueError):
-    def __init__(self, findings):
-        self.findings = findings
-        super().__init__('Return the measured assembly defects to Prelude: '+str(findings))
 
 
 @timed("kinematics")
@@ -170,9 +169,18 @@ def _prepare(reference,output,target_hand_template):
         else:
             dump(plan_path,plan)
             corrected,prepared = refine(plan,parent,original,folder/'hand_refinement',
-                experience=plan.get('experience'),development=plan.get('development',False))
+                experience=plan.get('experience'),development=plan.get('development',False),
+                mounted_target=original if mount else None)
             a,b = parent.sample(),corrected.sample()
-            for field in ('source_time_s','object_ids','object_transforms'):
+            from .reference_estimate import mutable_estimates
+            visual = (mount and source.get('source_kind') == 'estimated_reference' and
+                      mutable_estimates(parent.record) and mutable_estimates(corrected.record))
+            if not np.array_equal(a['object_transforms'],b['object_transforms']):
+                if not visual or not np.array_equal(a['object_transforms'][0],b['object_transforms'][0]):
+                    raise ValueError('Changed a reliable object track or a signed initial pose')
+                # Each change came from an image-backed revision of this owner.
+                verify_visual_history(parent, corrected, folder/'hand_refinement')
+            for field in ('source_time_s','object_ids'):
                 if not np.array_equal(a[field],b[field]):
                     raise ValueError('Grounding the hand changed the accepted source object track')
             artifact = publish_reference(plan_path,corrected,prepared,source['observation'],folder,
@@ -253,3 +261,33 @@ if __name__ == '__main__':
     parser.add_argument('--target-hand-template', type=Path)
     args = parser.parse_args()
     print(json.dumps(prepare(args.reference,args.output,target_hand_template=args.target_hand_template)))
+
+
+def verify_visual_history(parent, corrected, work):
+    """Reproduce edited rows from immutable inputs before accepting a changed visual estimate."""
+    from .reference_estimate import corrected_poses
+    from agent_retarget.rua.prelude_delivery import read
+    frozen = corrected.record['input_sha256']
+    path = Path(corrected.manifest).resolve()
+    start = Path(parent.manifest).resolve()
+    rows, seen = [], set()
+    while path != start:
+        if path in seen or not path.is_relative_to(work.resolve()):
+            raise ValueError('The corrected visual reference has an unrelated parent')
+        seen.add(path)
+        change = path.parent/'CORRECTION.json'
+        record = read(dict(path=str(change),sha256=frozen[str(change)]))
+        path = Path(record['actual_parent_bundle']).resolve()
+        if frozen.get(str(path)) != record['actual_parent_bundle_sha256'] or verified_digest(path)!=frozen[str(path)]:
+            raise ValueError('The source estimate changed after the hand revision')
+        if proof := record.get('visual_correction'):
+            evidence = read(dict(path=proof['receipt'],sha256=proof['sha256']))
+            if (not evidence.get('evidence_packet') or evidence['motion_sha256']!=record['actual_parent_motion_sha256']
+                    or evidence['geometry_sha256']!=record['actual_parent_geometry_sha256']):
+                raise ValueError('Visual correction has no received images for its parent')
+            rows.append(proof['residuals'])
+    motion = dict(parent.motion)
+    for edits in reversed(rows):
+        motion['object_transforms']=corrected_poses(motion,parent.record,edits)
+    if not rows or not np.array_equal(motion['object_transforms'],corrected.motion['object_transforms']):
+        raise ValueError('The corrected pose does not follow the observed estimate revisions')

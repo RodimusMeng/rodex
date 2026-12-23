@@ -162,6 +162,9 @@ def retry_kind(directory):
 def run(prompt, directory, validator, *, images=None, timeout=300, metadata=None, prepared=None,
         infer=None, recover_request=False):
     directory = Path(directory).resolve()
+    if not recover_request:
+        from .storage_pressure import wait_for_storage
+        wait_for_storage()
     started=time.monotonic()
     explicitly_prepared=prepared is not None
     prepared=prepare_request(directory) if prepared is None else prepared

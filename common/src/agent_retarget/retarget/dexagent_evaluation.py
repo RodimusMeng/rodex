@@ -3,6 +3,7 @@
 No legacy evaluator, optimizer, model call, geometry sampler or generated
 reference supplies the score. Same formulas do not imply same benchmark clips.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 
@@ -119,7 +120,7 @@ def evaluate(candidate):
     source.verify_prepared(parent)
     if any(digest(p)!=h for p,h in hashes.items()):raise ValueError('Evaluation input changed during scoring')
     output.mkdir(parents=True,exist_ok=False)
-    np.savez_compressed(output/'aligned_poses.npz',**arrays)
+    atomic_npz(np.savez_compressed, output/'aligned_poses.npz',**arrays)
     thresholds=protocol['config']['physical_thresholds']
     value=dict(schema='dexagent-trajectory-evaluation-v1',paper=PAPER,section='IV-B / Table II',
         primary_variant='source_clock/all_objects',variants={'source_clock/all_objects':result},

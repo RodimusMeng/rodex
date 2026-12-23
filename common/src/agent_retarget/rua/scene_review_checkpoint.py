@@ -146,3 +146,25 @@ def resume_state(root):
     if not retained_answer and status['model_calls'] >= budget:
         raise ValueError('The original independent scene review request allocation is exhausted')
     return status,initial
+
+
+def verify_retained_findings(folder, record, compiled):
+    """Keep an old negative diagnosis without selecting, charging or re-running its author."""
+    session = folder/'session'/'SESSION.json'
+    if (record.get('passed') is not False or not record.get('input_sha256')
+            or verified_digest(session) != record.get('session_sha256')):
+        raise Pending('The retained negative decision lost its original session or inputs')
+    state = read(session)
+    if state.get('stage') != 'reference.scene_review' or state.get('status') != record.get('status'):
+        raise Pending('Wrong original scene decision session')
+    for path, signature in record['input_sha256'].items():
+        if verified_digest(path) != signature:
+            raise Pending('The original scene inputs changed')
+    for name in ('model.mjb','INITIALIZATION.npz','BINDINGS.json'):
+        entry = compiled[name]
+        if entry['sha256'] not in record['input_sha256'].values():
+            raise Pending('The previous measurement concerns another scene')
+    verdict = folder/'SCENE_REVIEW.json'
+    return dict(path=str(verdict),sha256=verified_digest(verdict),passed=False,
+                prepared_model_sha256=compiled['model.mjb']['sha256'],
+                reconstruction_requests=record.get('reconstruction_requests', []))

@@ -1,4 +1,5 @@
 """The existing whole-source robot-only IK schedule on explicit source bundles."""
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import numpy as np
 from .source import source_times,hand_targets
@@ -38,7 +39,7 @@ def build_reference(robot_xml,motion,geometry,folder,*,from_robot_home=False,ini
     qpos=np.array(qpos);qvel=np.zeros((len(times),model.nv))
     for i in range(1,len(times)):mujoco.mj_differentiatePos(model,qvel[i],times[i]-times[i-1],qpos[i-1],qpos[i])
     qvel[0]=qvel[1]
-    np.savez_compressed(folder/'ROBOT_REFERENCE.npz',time_s=times,qpos=qpos,qvel=qvel,**targets)
+    atomic_npz(np.savez_compressed, folder/'ROBOT_REFERENCE.npz',time_s=times,qpos=qpos,qvel=qvel,**targets)
     quality,_=reference_quality(model,qpos,times,targets)
     result=dict(status='generated',full_source_duration_s=duration,quality=quality,robot_model_sha256=sha(robot_xml),reference_sha256=sha(folder/'ROBOT_REFERENCE.npz'),
         source_first_timestamp_s=float(clock[0]),source_last_timestamp_s=float(clock[-1]),resampling='Linear point interpolation and rotation Slerp on exact source timestamps; 100 Hz plus original endpoint',

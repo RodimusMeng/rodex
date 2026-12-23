@@ -197,7 +197,7 @@ def restore_reference_state(plan,output,receipt):
             result['prepared_bindings'][handle]=dict(folder=str(folder),source_bundle=str(folder/'inputs'),
                 parent=str(folder/'prepared'),scene_handle=item['scene_handle'],
                 construction_carry=replacement.get('construction_carry') if replacement else None,
-                upstream_repair=replacement.get('upstream_repair') if replacement else None,
+                estimate_evidence=replacement.get('estimate_evidence', replacement.get('upstream_repair')) if replacement else None,
                 hand_work=replacement.get('hand_work',str(item['folder']/'hand_refinement')) if replacement else str(item['folder']/'hand_refinement'),
                 upstream_revision=max([0]+[int(p.name.rsplit('_',1)[-1]) for p in (origin/'reference_revisions').glob(handle+'_*')]))
     dump(output/'CONTINUATION.json',result)

@@ -26,3 +26,13 @@ A release owner must check the following on the real installation.
 4. Inspect live progress by unique source. Record previous and current generations separately. Compare whole-case throughput over comparable time at risk. Verification-only calls, physical replay counts and tool calls cannot establish delivery throughput.
 
 A rollback before any new work must restore the original pointer and entry bytes. Once an owner has committed work in a new release, preserve that work and validate the next continuation against its actual boundary. Never roll a case back over a committed result.
+
+## Owner and measurement continuity
+
+A scene becomes eligible for handoff after its owner has committed the ready decision and any required Library receipt. Recovery reads the same installed candidate. It cannot rerun an archived constructor or create a new reviewer. Kinematics may adjust explicitly editable visual estimates. It preserves the initial pose and measured object tracks.
+
+Dynamics continues through its original native owner. The historical reassessment reader can authenticate an already sealed result. It has no entry point to open a separate solving role. Full independent physical replay remains part of delivery.
+
+The measurement namespace covers a reviewed pair of immutable source inventories. Only an exact match can reuse earlier deterministic measurements. Changes to a dependency outside the direct solver list invalidate the mapping as well. A public tree with site-specific files omitted or changed uses its own identity. Source manifests, owner decisions, control parents, reset state, execution receipts and signed evidence keep their original checks.
+
+Run [handoff tests](../tests/handoffs.py), [storage tests](../tests/storage.py) and [detached-copy tests](../tests/history.py) through the verifier. Review [storage and recovery](storage.md) before installing on a shared filesystem.

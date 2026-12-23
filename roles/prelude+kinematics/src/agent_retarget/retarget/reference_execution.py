@@ -4,6 +4,7 @@ The candidate is not an upstream solution: only robot actuator commands are
 committed, passive objects evolve physically, and independent replay follows.
 This capability gives RUA actual dynamics feedback before solution publication.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from agent_retarget.case_phase_timing import timed
 from pathlib import Path
 from agent_retarget.common import copy_frozen_model_artifact, verified_digest
@@ -388,8 +389,8 @@ def prepare_source_held_start(parent, held_object_ids, output):
     mujoco.mj_forward(model,episode)
     states['episode_initial_state'] = integration_state(model,episode)
     shutil.copytree(parent,output,copy_function=copy_frozen_model_artifact)
-    np.savez_compressed(output/'reference.npz', **reference)
-    np.savez_compressed(output/'INITIALIZATION.npz', **states)
+    atomic_npz(np.savez_compressed, output/'reference.npz', **reference)
+    atomic_npz(np.savez_compressed, output/'INITIALIZATION.npz', **states)
     previous.update(reference_sha256=digest(output/'reference.npz'),
                     initialization_sha256=digest(output/'INITIALIZATION.npz'))
     write(output/'protocol.json',previous)

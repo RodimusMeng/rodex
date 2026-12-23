@@ -4,6 +4,7 @@ Dataset-specific files terminate here. Physical scenes, exact clocks, target
 truth and label provenance remain separate; derived contacts never establish
 an official operation or a functional-success predicate.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from agent_retarget.common import copy_frozen_model_artifact
 import json,hashlib
@@ -341,7 +342,7 @@ class PreparedSource:
             if not source.exists():continue
             copy_frozen_model_artifact(source,folder/name)
             if sha(source)!=sha(folder/name):raise IOError('Preparation copy changed: '+name)
-        np.savez_compressed(folder/'reference.npz',time_s=clock,qpos=q,qvel=v,object_ids=self.motion['object_ids'],object_poses=poses)
+        atomic_npz(np.savez_compressed, folder/'reference.npz',time_s=clock,qpos=q,qvel=v,object_ids=self.motion['object_ids'],object_poses=poses)
         admission=dict(self.admission,source_sequence=self.key,original_diagnostic_preserved_at=str(self.scene/'INPUT_ADMISSION.json'))
         if self.screen is not None:admission['common_protocol_sha256']=self.screen['protocol_sha256']
         else:admission['source_preparation_sha256']=self.manifest_sha256

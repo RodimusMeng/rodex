@@ -6,6 +6,7 @@ obj_transf are camera-space. The returned source package is unexecuted input
 to existing scene_init tools, not an AnnotatedPreparedSource or a physical
 admission. Source completeness means the complete released annotated span.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from collections import defaultdict
 from pathlib import Path
 import argparse
@@ -304,7 +305,7 @@ class OakInkImageArchive:
             official_source=ASSET_SOURCE)
         dump(output / 'ASSET_FRAME.json', {oid: asset_record})
         for filename, arrays in (('motion.npz', motion), ('geometry.npz', geometry), ('camera.npz', camera)):
-            np.savez_compressed(output / filename, **arrays)
+            atomic_npz(np.savez_compressed, output / filename, **arrays)
         dump(output / 'context.json', context)
         dump(output / 'SOURCE_MEMBERS.json', dict(archive=str(self.archive_path),
             archive_sha256=OFFICIAL_SHA256, source_id=source_id, members=members))

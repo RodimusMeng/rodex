@@ -3,6 +3,7 @@
 No object pose, task goal, external force, gravity, or assembly constraint is
 created by this module. Every reconstructed mesh is cached by source and profile.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from dataclasses import asdict,dataclass
 from pathlib import Path
 import hashlib
@@ -283,7 +284,7 @@ def collision_asset(source,cache,cfg=None):
             cells=quality.pop('_raw_cell_complex',None)
             if cells is not None:
                 cell_path=temporary/'CELL_COMPLEX.npz'
-                np.savez_compressed(cell_path,**cells)
+                atomic_npz(np.savez_compressed, cell_path,**cells)
                 hashes[cell_path.name]=digest(cell_path)
                 quality['cell_complex']=dict(path=str((target/cell_path.name).resolve()),sha256=digest(cell_path))
             for i,part in enumerate(parts):

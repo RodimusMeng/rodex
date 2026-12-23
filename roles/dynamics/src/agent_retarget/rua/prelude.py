@@ -2206,44 +2206,62 @@ def run(plan, output, *, scene_provider=None, generation=None, additional_tools=
 
 
 def review_compiled_estimate(plan, source, prepared, workspace):
-    """Independent scene decision on the exact weak-input model before any fine hand work."""
-    from agent_retarget.common import verified_digest
-    from .scene_review import review
-    from .scene_review_checkpoint import Pending
-    import fcntl
+    """Read a signed candidate or route it to the one compiled-scene owner."""
+    from .compiled_owner_session import run_owner
+    from .prelude_scene_owner import compiled_files
 
-    prepared = Path(prepared).resolve()
-    inputs = [source.motion_path,source.geometry_path,source.manifest,Path(plan['manifest']),
-              *(prepared/name for name in ('model.mjb','BINDINGS.json','INITIALIZATION.npz','protocol.json'))]
-    for name in ('reference.npz','ASSETS.json','SUPPORTS.json','BACKGROUND_BINDINGS.json','INITIALIZATION.json'):
-        if (prepared/name).is_file():
-            inputs.append(prepared/name)
-    if plan.get('source_task_card'):
-        inputs.append(_verified(plan['source_task_card']))
-    signatures = {str(path.resolve()):verified_digest(path) for path in inputs}
+    prepared=Path(prepared).resolve()
+    compiled=compiled_files(prepared)
+    manifest=_bind(plan['manifest'])
+    task_card=plan.get('source_task_card')
+    scope=[manifest,*compiled.values(),*([task_card] if task_card else [])]
+    # Bind the exact source tracks too. A matching scene alone cannot witness
+    # a different trajectory, reset, visual model or task.
+    source_files = [source.motion_path,source.geometry_path,source.manifest]
+    source_files += [prepared/name for name in ('ASSETS.json','SUPPORTS.json','BACKGROUND_BINDINGS.json','INITIALIZATION.json')
+                     if (prepared/name).is_file()]
     import hashlib
-    key = hashlib.sha256(json.dumps(signatures,sort_keys=True).encode()).hexdigest()
-    root = Path(workspace)/'compiled_scene'/key
-    path = root/'SCENE_REVIEW.json'
-    root.parent.mkdir(parents=True,exist_ok=True)
-    with root.with_suffix('.lock').open('a') as lock:
-        fcntl.flock(lock,fcntl.LOCK_EX)
-        if path.is_file():
-            result = _read(path)
-            if any(verified_digest(name) != sha for name,sha in result['input_sha256'].items()):
-                raise ValueError('The retained independent scene evidence changed')
-        else:
-            try:
-                result = review(plan['manifest'],prepared,root,source_bundle=source.bundle,
-                                source_task_card=plan.get('source_task_card'),preload_overview=True,
-                                checkpoint_review=True,resume_checkpoint=root.exists())
-            except Pending as exc:
-                return dict(status='scene_review_checkpoint_pending',path=str(root),passed=False,
-                            reconstruction_requests=[],reason=str(exc))
-    return dict(path=str(path),sha256=verified_digest(path),passed=result['passed'],
-                prepared_model_sha256=signatures[str(prepared/'model.mjb')],
-                reconstruction_requests=result['reconstruction_requests'])
-
+    original_key=hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+    scope.extend(_bind(path) for path in source_files)
+    key=hashlib.sha256(json.dumps(scope,sort_keys=True).encode()).hexdigest()
+    root=Path(workspace)/'compiled_scene'/key
+    if not root.exists():
+        # A signed packet is reopened by read_compiled_estimate. A directory or
+        # a review file on its own never authorizes a new model or a handoff.
+        previous=Path(workspace)/'compiled_scene'/original_key
+        if previous.exists() and any(previous.iterdir()):
+            return dict(status='scene_review_checkpoint_pending',path=str(previous),passed=False,
+                        reconstruction_requests=[],reason='Restore the original bound compiled owner session.')
+        paths=[source.motion_path,source.geometry_path,source.manifest,Path(plan['manifest']),
+               *(prepared/name for name in ('model.mjb','BINDINGS.json','INITIALIZATION.npz','protocol.json'))]
+        paths.extend(prepared/name for name in
+                      ('reference.npz','ASSETS.json','SUPPORTS.json','BACKGROUND_BINDINGS.json','INITIALIZATION.json')
+                      if (prepared/name).is_file())
+        if task_card:
+            paths.append(_verified(task_card))
+        prior_key=hashlib.sha256(json.dumps({str(Path(p).resolve()):digest(p) for p in paths},
+                                             sort_keys=True).encode()).hexdigest()
+        folder=Path(workspace)/'compiled_scene'/prior_key
+        prior=folder/'SCENE_REVIEW.json'
+        if prior.is_file():
+            # A failed decision is still useful evidence. Never promote a verdict
+            # by hashing the very file that would need to be authenticated.
+            previous=_read(prior)
+            if previous.get('passed') is False:
+                from .scene_review_checkpoint import verify_retained_findings
+                return verify_retained_findings(folder,previous,compiled)
+            return dict(status='scene_review_checkpoint_pending',path=str(folder),passed=False,
+                        reconstruction_requests=[],reason='Recover the original sealed publication and its scene digest.')
+        if (folder/'session/SESSION.json').is_file():
+            return dict(status='scene_review_checkpoint_pending',path=str(folder),passed=False,
+                        reconstruction_requests=[],reason='The existing scene has an uncommitted model or program receipt.')
+    result=run_owner(dict(prepared=str(prepared),bundle=str(source.bundle),manifest=manifest['path'],source_task_card=task_card,
+                           input_sha256={ref['path']:ref['sha256'] for ref in scope}),source,root)
+    if result.get('passed') is True:
+        return dict(**result['receipt'],passed=True,
+                    prepared_model_sha256=compiled['model.mjb']['sha256'],reconstruction_requests=[])
+    return dict(status='scene_owner_pending',path=str(root),passed=False,
+                reconstruction_requests=[],reason=result.get('reason') or 'The installed scene awaits its Prelude owner.')
 
 def read_compiled_estimate(config):
     from agent_retarget.common import verified_digest
@@ -2252,14 +2270,17 @@ def read_compiled_estimate(config):
     prepared = Path(record['prepared']).resolve()
     if (record['review']['passed'] is not True or review.get('passed') is not True
             or review.get('initialization_passed') is not True or review.get('geometry_coverage_passed') is not True):
-        raise ValueError('The estimate has no accepted independent scene decision')
+        raise ValueError('The estimate has no bound Prelude scene decision')
     for name in ('model.mjb','INITIALIZATION.npz','BINDINGS.json'):
         file = prepared/name
         # Older reviews sometimes use the resolved target of a prepared symlink.
         frozen = review.get('input_sha256',{})
         identity = frozen.get(str(file),frozen.get(str(file.resolve())))
         if identity != verified_digest(file):
-            raise ValueError(f'The independent estimate review does not bind the accepted {name}')
+            raise ValueError(f'The estimate decision does not bind the accepted {name}')
+    from .prelude_scene_owner import KIND, verify_decision
+    if review.get('scene_acceptance_kind') == KIND:
+        verify_decision(review,prepared=prepared,manifest=config['manifest'])
     if record['manifest'] != _bind(config['manifest']) or record.get('semantic_handoff') != config.get('prelude_handoff'):
         raise ValueError('Estimated scene was approved for a different source or Prelude')
     for path, expected in record['inputs'].items():
@@ -2343,7 +2364,7 @@ def compile_estimated_input(source_plan, output, *, experience=None, development
         result = reference(source_plan,work,experience=experience,development=development,
                            prelude_scene_owner=review_scene,scene_only=True)
     if result['status'] != 'scene_ready':
-        if result['status']=='scene_review_checkpoint_pending':
+        if result['status'] in ('scene_review_checkpoint_pending','scene_owner_pending'):
             review=result.get('review') or {}
             checkpoint=Path(review.get('path') or result['scene_review'])
             session=checkpoint/'session'/'SESSION.json'

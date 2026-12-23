@@ -1650,9 +1650,9 @@ class NativeOperationCycle:
 
     def _measurement_runtime(self):
         if not hasattr(self, '_measurement_version'):
-            from .session import implementation_identity
+            from .measurement_scope import current_package
             import mujoco
-            self._measurement_version = identity([implementation_identity(), mujoco.__version__, np.__version__])
+            self._measurement_version = identity([current_package(), mujoco.__version__, np.__version__])
         return self._measurement_version
 
     def prepare(self, plan):
@@ -2914,7 +2914,7 @@ class NativeOperationCycle:
         prior = json.loads(old_path.read_bytes())
         review = json.loads(review_path.read_bytes())
         if prior.get('status') != 'stage_complete':
-            from .source_review_budget import verify_completed_reassessment
+            from .retained_assessment import verify_completed_reassessment
             verify_completed_reassessment(old_path,review_path,Path(self.source['manifest']),root,self.operation.binding)
         if review.get('status') != 'stage_complete' or review.get('outcome') != 'preserved' or review.get('passed') is not True:
             raise ValueError('The new independent reviewer has not accepted the original execution.')
@@ -3043,44 +3043,6 @@ class NativeOperationCycle:
         self._reassessed_trial(trial,review)
         return proof,trial,plan,trial_path,preflight,review
 
-    def adopt_retained_source_reassessment(self, authorization):
-        """Begin a new, explicitly scoped native owner from one proven replay."""
-        proof,trial,plan,trial_path,preflight,review=self._verify_retained_adoption(authorization)
-        refs=proof['bindings'];sid=trial['preflight_id']
-        (self.root/'preflight').mkdir(exist_ok=True)
-        (self.root/'replays').mkdir(exist_ok=True)
-        (self.root/'preflight'/sid).symlink_to(preflight.parent,target_is_directory=True)
-        (self.root/'replays'/sid).symlink_to(trial_path.parent,target_is_directory=True)
-        self.trials[sid]=trial;self.plans[sid]=plan;self.parent=(trial_path.parent/'prepared').resolve()
-        self.retained_adoption=authorization
-        dump(self.root/'RETAINED_ADOPTION.json',dict(authorization=authorization,trial=refs['trial'],
-             independent_review=refs['independent_review'],original_native_program=refs['producer_program'],
-             source_task_card=self.operation.binding,additional_physics_runs=0))
-        return self.bind_source_reassessment(sid,review)
-
-    def run_retained_adoption(self):
-        """Let a real native owner choose measured objectives on the accepted retained replay."""
-        from .session import run
-        if not getattr(self,'retained_adoption',None) or not self.first_action_success:
-            raise ValueError('Bind the authorized retained physically and semantically accepted trial first.')
-        def dispatch(**kw):
-            kw['context']=dict(kw['context'],current_operation=self.current(),
-                retained_adoption=self.retained_adoption)
-            # This new owner adjudicates a frozen completed action and its
-            # measured scores. A later repair is a separate explicit task.
-            excluded={'prepare_operation_trial','extend_operation_preflight','run_operation_trial',
-                'probe_operation_control_window','stage_operation_control_probe',
-                'run_operation_draft_diagnostic','record_operation_source_assessment'}
-            kw['tools']=[t for t in kw['tools'] if t.name not in excluded]
-            kw['instructions']+=(' You are the explicit retained-candidate native owner. '
-                'The current trial has an independently accepted source review and actual physical replay. '
-                'Read the retained candidate and assess every measured object objective; cite actual phase/object scores and source effect. '
-                'Use record_operation_source_assessment to choose a truly achieved action with full source/GT evidence. '
-                'If a genuine object-effect counterexample requires repair, record the precise failure and do not select. '
-                'No new physical trial is authorized in this adoption role.')
-            return run(**kw)
-        return self.run(session_runner=dispatch)
-
     def _restore_source_reassessment(self, row):
         root = Path(row['path'])
         receipt = self._reassessment_receipt_directory(row)/'SOURCE_REASSESSMENT.json'
@@ -3102,32 +3064,6 @@ class NativeOperationCycle:
         row['objective_review_pending'] = any(item['status'] == 'measured' for scores in row['object_surface_scores'].values()
                                              for item in scores.values())
         row['ready'] = not row['objective_review_pending']
-
-    def bind_source_reassessment(self, preflight_id, review_path):
-        """Attach one separately accepted source review to the original, unchanged trial."""
-        row = self.trials[preflight_id]
-        root = Path(row['path'])
-        receipt = self._reassessment_receipt_directory(row)/'SOURCE_REASSESSMENT.json'
-        if receipt.is_file():
-            existing = json.loads(receipt.read_bytes())
-            if Path(existing['independent_review']['path']).resolve() != Path(review_path).resolve():
-                raise ValueError('This exact trial already has its sealed independent reassessment.')
-            return self._feedback(row)
-        run = self._reassessed_trial(row, review_path)
-        receipt.parent.mkdir(parents=True,exist_ok=True)
-        result = receipt.parent/'NATIVE_DYNAMICS_REASSESSED_RESULT.json'
-        dump(result, run)
-        dump(receipt, dict(original_trial=binding(root/'OPERATION_ROUND.json'),
-                            independent_review=binding(Path(review_path).resolve()), result=binding(result),
-                            additional_physics_runs=0))
-        self._restore_source_reassessment(row)
-        if action_policy.action_success(row) and not self.first_action_success:
-            self.first_action_success=row
-            self.successful_baseline=row
-        if row['ready']:
-            self.selected = row
-        self._save_state()
-        return self._feedback(row)
 
     def _restore_objective_decision(self, row):
         root = Path(row['path'])
@@ -4037,12 +3973,13 @@ class NativeOperationCycle:
                             **({'case_edit_artifact':case_edit_artifact} if case_edit_artifact is not None else {}),
                             **({'preserve_through_s':preserve_through_s} if preserve_through_s is not None else {}),
                             **({'through_phase_id':through_phase_id} if through_phase_id is not None else {})))
+        from .measurement_scope import measurement_code
+        measured = [file_digest(path) for path in (__file__,object_revision.__file__,native_operation_edits.__file__,
+                    control_window.__file__,reference_execution.__file__,execution.__file__,evaluation.__file__)]
         key=identity(dict(preflight=preflight_id,inputs=pending['trial_inputs'],protocol=self.protocol,
                           control_edits=edited,intent=pending['intent']['sha256'],
                           phase=phase_id,observation_phases=windows,object=object_id,window=window_s,preserve_through_s=preserve_through_s,mujoco=mujoco.__version__,
-                          code=[file_digest(__file__),
-                                file_digest(object_revision.__file__),file_digest(native_operation_edits.__file__),file_digest(control_window.__file__),
-                                file_digest(reference_execution.__file__),*[file_digest(p) for p in (execution.__file__,evaluation.__file__,mujoco._functions.__file__)]]))
+                          code=measurement_code(measured) + [file_digest(mujoco._functions.__file__)]))
         folder=Path(pending['intent']['path']).parent/'control_windows'/key
         folder.mkdir(parents=True,exist_ok=True)
         with (folder/'request.lock').open('a') as lock:
@@ -4231,23 +4168,23 @@ class NativeOperationCycle:
 
         return result
 
-    def supervisor_feedback(self):
-        from .supervisor_feedback import matched
+    def archived_replay_inputs(self):
+        """Existing receipt paths stay available to the workbench on a matching replay."""
+        from .retained_replay_inputs import matched
         from .native_dynamics import verify_replay_pair
 
         directory = self.root / 'supervisor_feedback' / 'packets'
         if not directory.is_dir() or not any(directory.iterdir()):
-            return {}, []
+            return {}
         reference_version = digest(self.parent/'reference.npz')
         execution, _ = self._paired_execution(reference_version)
-        found, summaries = {}, []
+        found = {}
 
         def attach(prepared, execution, version, scope):
-            files, receipts = matched(self.root, source_card_sha256=self.operation.binding['sha256'],
+            files, _ = matched(self.root, source_card_sha256=self.operation.binding['sha256'],
                 model_sha256=digest(prepared/'model.mjb'), reference_sha256=version,
                 execution_sha256=digest(execution/'execution.npz'), allowed_phases=self.source_phases, scope=scope)
             found.update(files)
-            summaries.extend(receipts)
 
         if execution is not None:
             attach(self.parent, execution, reference_version, 'current_parent')
@@ -4258,10 +4195,7 @@ class NativeOperationCycle:
                 baseline_execution = Path(self.baseline['execution'])
                 verify_replay_pair(prepared, baseline_execution, reference_version=baseline_version)
                 attach(prepared, baseline_execution, baseline_version, 'prior_independent_replay')
-        return found, summaries
-
-    def pending_supervisor_feedback(self):
-        return self.supervisor_feedback()[1]
+        return found
 
     def workbench_inputs(self, tracking_sha):
         from .case_workbench import compiled_inputs
@@ -4277,7 +4211,7 @@ class NativeOperationCycle:
             values.update(self.native_images.source_context_inputs())
         if self.reviewed_delivery_selection is not None:
             values['reviewed_dynamics_selection.json'] = self.reviewed_delivery_selection
-        values.update(self.supervisor_feedback()[0])
+        values.update(self.archived_replay_inputs())
         values.update(page_inputs(self.root / 'node_pages'))
         from .operation_control_probe_view import recent_workbench_inputs
         values.update(recent_workbench_inputs(self.root,self.pending))
@@ -4516,11 +4450,10 @@ class NativeOperationCycle:
                     available_source_object_ids=sorted(observed),
                     samples=[dict(rows[index], requested_source_time_s=t) for index,t in zip(indices,times_s,strict=True)])
 
-    def run(self, *, session_runner=None):
+    def run(self):
         from functools import wraps
         from .session import run
 
-        dispatch = run if session_runner is None else session_runner
 
         def tool(name, method, description, schema):
             @wraps(method)
@@ -4864,7 +4797,7 @@ class NativeOperationCycle:
         round_observation = RoundContactObservation(
             self.operation, self.native_images, lambda history=None: native_focus(self, history),
             background_source=None)
-        result = dispatch(stage='reference.native_operation', context=dict(self.rgb.context(),
+        result = run(stage='reference.native_operation', context=dict(self.rgb.context(),
             source_operation=self.operation.overview(), current_operation=self.initial_operation),
             tools=tools, output_schema=schema, output=self.root/'session', max_rounds=self.max_rounds,
             resume=self.resume,
@@ -4876,7 +4809,6 @@ class NativeOperationCycle:
             on_selected=getattr(self, 'publish_selected', None),
             runtime_epoch=getattr(self, 'runtime_epoch', None),
             verify_runtime_epoch=getattr(self, 'verify_runtime_epoch', False),
-            pending_feedback=self.pending_supervisor_feedback,
             round_observation=round_observation,
             instructions=(
                 'Retarget the original object and human hand motion with real controls, using the signed scene and reset. '

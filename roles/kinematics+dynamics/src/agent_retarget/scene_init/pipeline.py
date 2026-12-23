@@ -4,6 +4,7 @@ Ports Flash/CHORD support preparation, keeps native MuJoCo mechanism import,
 and exports one immutable physical model + full integration state. Canonical
 source trajectories are reference evidence, never rewritten by settling.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from dataclasses import dataclass,asdict
 from pathlib import Path
 from types import SimpleNamespace
@@ -458,7 +459,7 @@ def prepare_scene(robot_xml,motion,context,mesh_paths,collision_paths,library,fo
                 a=model.jnt_dofadr[model.joint(asset['prefix']+name).id];initial_v[a:a+3]=differential[a:a+3]
     floating_velocity = _seed_floating_velocities(
         model, initial_q, initial_v, asset_reports, bindings, ids, linear, angular)
-    np.savez_compressed(folder/'CANONICAL_SOURCE.npz',time_s=times,object_ids=motion['object_ids'],object_transforms_world=poses)
+    atomic_npz(np.savez_compressed, folder/'CANONICAL_SOURCE.npz',time_s=times,object_ids=motion['object_ids'],object_transforms_world=poses)
     write(folder/'BINDINGS.json',bindings);write(folder/'SUPPORTS.json',support_report);write(folder/'ASSETS.json',asset_reports)
     write(folder/'RECONSTRUCTED_BACKGROUND.json',dict(objects=background,original_task_objects=ids,
         original_task_reference_unchanged=True,estimated_props_not_task_targets=True,
@@ -573,7 +574,7 @@ def initialize(model,qpos,qvel,folder,*,cfg=None,measure_installed_scene=False,s
     settled=integration_state(model,data)
     # Start episode at time zero while retaining all solved/warmstart variables.
     data.time=0;episode=integration_state(model,data)
-    np.savez_compressed(folder/'INITIALIZATION.npz',source_initial_state=initial,settled_state=settled,
+    atomic_npz(np.savez_compressed, folder/'INITIALIZATION.npz',source_initial_state=initial,settled_state=settled,
         episode_initial_state=episode,**executor.arrays())
     clones=[restore_integration_state(model,episode) for _ in range(2)]
     from agent_retarget.evaluation import checked_step

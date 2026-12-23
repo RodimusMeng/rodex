@@ -91,13 +91,15 @@ def publish_reference(plan_path, adapter, prepared, observation, output, *, sour
         previous = json.loads(inspection_path.read_bytes())
         if previous.get('spatial_inspection', {}).get('schema') != SPATIAL_SCHEMA:
             inspection_path = output/'reference_inspections'/f'{SPATIAL_SCHEMA}.json'
-    scene_only = original and getattr(adapter,'admission',{}).get('scene_model_scope') == 'objects_only'
+    scene_only = getattr(adapter,'admission',{}).get('scene_model_scope')=='objects_only' and not (prepared/'reference.npz').is_file()
     if scene_only:
         inspection = inspect_prelude_objects(adapter, prepared, output/'PRELUDE_OBJECT_INPUT.json')
         inspection_path = output/'PRELUDE_OBJECT_INPUT.json'
     else:
         inspection = inspect_reference_input(adapter,prepared,inspection_path)
-    if defer_estimated_hand and (not original or getattr(adapter,'input_condition',None) != 'object_GT_with_estimated_hands'):
+    if defer_estimated_hand and not (
+            (original and getattr(adapter,'input_condition',None)=='object_GT_with_estimated_hands')
+            or (not original and scene_only and plan.get('prelude_compiled_geometry'))):
         raise ValueError('Only a declared mixed hand estimate can be deferred to kinematics')
     if not inspection['reference_trusted'] and not defer_estimated_hand:
         raise ValueError('Estimated reference requires observation-backed correction: '+str(inspection['reasons']))
@@ -164,6 +166,8 @@ def publish_reference(plan_path, adapter, prepared, observation, output, *, sour
             robot_proposal_sha256=digest(prepared/'reference.npz') if proposal is not None else None,
             source_receipt=str(source_file),human_or_object_gt_modified=False),
         route='Kinematic reference followed by native dynamics diagnostics',final_task_success=None)
+    if scene_only and (template:=plan.get('kinematic_target_hand_template') or plan.get('robot_template')):
+        record['kinematic_target_hand_template'] = template
     if plan.get('prelude_compiled_geometry'):
         from agent_retarget.rua.prelude import read_compiled_estimate
         approved = read_compiled_estimate(plan)
@@ -290,7 +294,8 @@ def load(path):
         SourceOperation(task_card,record['manifest'])
     adapter,_,_ = _reference_adapter(record)
     pending = record.get('pending_kinematic_hand')
-    if pending and (getattr(adapter,'input_condition',None) != 'object_GT_with_estimated_hands' or
+    if pending and ((getattr(adapter,'input_condition',None)!='object_GT_with_estimated_hands'
+                     and getattr(adapter,'admission',{}).get('scene_model_scope')!='objects_only') or
                     record['input_sha256'].get(pending['plan']) != pending['sha256'] or
                     record.get('control_schedule') is not None or record.get('reference_grounding')):
         raise ValueError('Invalid pending kinematic hand binding')

@@ -5,6 +5,7 @@ convex envelope but outside its material; handle holes can also satisfy it and
 are explicitly not certified as a functional cavity. Agent semantics and source
 images remain necessary. No retarget rollout score enters this diagnostic.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json,time
 import numpy as np
@@ -38,7 +39,7 @@ def source_void_probes(mesh,output):
         rotation=Rotation.from_euler('xyz',angles).as_matrix();rotated=trimesh.Trimesh(mesh.vertices@rotation.T,mesh.faces,process=False)
         outside &= ~rotated.contains(probes@rotation.T)
     trusted=outside&(source_surface_query(mesh)(probes)>.001)
-    np.savez_compressed(output,source_samples=samples,probes=probes,trusted_source_void=trusted)
+    atomic_npz(np.savez_compressed, output,source_samples=samples,probes=probes,trusted_source_void=trusted)
 
 
 def material_and_envelope(mesh,points,chunk=512):
@@ -87,7 +88,7 @@ def inspect(motion,mesh_paths,registrations,output,*,source_inputs,rate_hz=10.,s
             bounded_void_scope='Inside convex envelope and outside material; may include handle holes/exterior concavities. Not a functional-cavity certificate.',
             signed_distance_scope='Original CAD surface distance; sign is uncertain for non-watertight source meshes',
             retarget_result_consulted=False,physics_integrated=False)
-        target=output/candidate['asset_id'];target.mkdir();np.savez_compressed(target/'RELATIONS.npz',source_indices=indices,source_time_s=times[indices],**arrays)
+        target=output/candidate['asset_id'];target.mkdir();atomic_npz(np.savez_compressed, target/'RELATIONS.npz',source_indices=indices,source_time_s=times[indices],**arrays)
         result['arrays_sha256']=digest(target/'RELATIONS.npz');dump(target/'RELATIONS.json',result);results.append(result)
         print(candidate['asset_id'],[(r['object_id'],r['initial_maximum_material_penetration_m'],r['initial_bounded_void_fraction']) for r in rows],flush=True)
     if any(digest(path)!=signature for path,signature in frozen.items()):raise ValueError('Source input changed during geometry diagnostics')

@@ -1,4 +1,5 @@
 """Bound event-local native motion and control changes on an immutable scene."""
+from agent_retarget.storage_pressure import atomic_npz
 import json
 from pathlib import Path
 
@@ -259,7 +260,7 @@ def stage_revision(parent, proposal, edits, intervals, *, exploratory=False, ski
             for entry in parent.iterdir():
                 if entry.name not in ('reference.npz', 'protocol.json', receipt_name):
                     (staged/entry.name).symlink_to(entry.resolve(), target_is_directory=entry.is_dir())
-            np.savez(staged/'reference.npz', **arrays)
+            atomic_npz(np.savez, staged/'reference.npz', **arrays)
             outputs = {'reference.npz': digest(staged/'reference.npz')}
             if (parent/'protocol.json').is_file():
                 protocol = json.loads((parent/'protocol.json').read_bytes())

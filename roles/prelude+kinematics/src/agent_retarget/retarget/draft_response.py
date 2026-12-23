@@ -1,4 +1,5 @@
 """Compact physical observations from the primary solver at control endpoints."""
+from agent_retarget.storage_pressure import atomic_npz
 import numpy as np
 
 from agent_retarget.contact_observation import contact_groups, contact_wrench_world
@@ -59,7 +60,7 @@ class DraftResponse:
         wrenches = np.asarray(self.forces).reshape(len(times), size, 4, 6)
         loads = np.asarray(self.loaded, dtype=bool).reshape(len(times), size, 4)
         poses = np.asarray(poses).reshape(len(times), size, 7)
-        np.savez_compressed(path, source_time_s=times, object_ids=list(self.objects), groups=self.groups,
+        atomic_npz(np.savez_compressed, path, source_time_s=times, object_ids=list(self.objects), groups=self.groups,
                             pose_world_xyz_wxyz=poses, wrench_world_com=wrenches, contact_loaded=loads,
                             gravity_world_m_s2=self.gravity)
         from agent_retarget.scene_init.source_frame_registration import source_pose_observations

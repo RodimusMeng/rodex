@@ -1,4 +1,5 @@
 """Use RUA's existing source, FK and workbench tools for hand retargeting on an accepted object scene."""
+from agent_retarget.storage_pressure import atomic_npz
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -314,9 +315,9 @@ def stage_hand_reset(model, seed, guide_parent, candidates, *, edited_reference=
     with TemporaryDirectory(dir=candidates,prefix='.hand_reset_') as temporary:
         out=Path(temporary)/'prepared'
         shutil.copytree(guide_parent,out,copy_function=copy_frozen_model_artifact)
-        np.savez_compressed(out/'INITIALIZATION.npz',**raw)
+        atomic_npz(np.savez_compressed, out/'INITIALIZATION.npz',**raw)
         if 'position_command_targets' in guide:
-            np.savez_compressed(out/'reference.npz',**guide)
+            atomic_npz(np.savez_compressed, out/'reference.npz',**guide)
         elif edited_reference is not None:
             shutil.copy2(source,out/'reference.npz')
         if verified_digest(source)!=source_sha:

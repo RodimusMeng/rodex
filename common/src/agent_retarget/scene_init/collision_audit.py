@@ -4,6 +4,7 @@ Both surface directions and sampled source voids use the provider's unchanged
 metric error bound. These finite measurements are not a Hausdorff, watertight
 material, cavity-function or complete-scene certificate. No motion is consulted.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import time
@@ -292,7 +293,7 @@ def _cell_complex_boundary(source, parts, ref, output, identity, bound):
     canonical = lambda rows: rows[np.lexsort(rows.T[::-1])]
     same_facets = np.array_equal(canonical(source_keys), canonical(boundary_keys))
     actual_boundary_triangles = np.asarray(actual_triangles)[counts[inverse] == 1]
-    np.savez_compressed(output / 'CELL_BOUNDARY.npz', points=points, boundary_faces=boundary_faces,
+    atomic_npz(np.savez_compressed, output / 'CELL_BOUNDARY.npz', points=points, boundary_faces=boundary_faces,
                         actual_boundary_triangles=actual_boundary_triangles)
     paths = identity.get('collision_component_paths')
     if paths is None and identity.get('collision_sha256'):
@@ -418,7 +419,7 @@ def measure_geometry(mesh, parts, output, *, profile, cached_collision_error_m, 
     # Retain the old coarse diagnostic without allowing its 1-mm blind band to
     # decide acceptance. Any sampled material in the profile-clear void fails.
     legacy_deep = int(np.sum(legacy_trusted & (depth > LEGACY_VOID_CLEARANCE_M)))
-    np.savez_compressed(output / 'GEOMETRY_PROBES.npz', source_samples=source_points,
+    atomic_npz(np.savez_compressed, output / 'GEOMETRY_PROBES.npz', source_samples=source_points,
         probes=probes, trusted_source_void=trusted, legacy_trusted_source_void=legacy_trusted,
         trusted_source_material=material,
         source_surface_distance_m=distance, inside_any_collision_hull=inside,

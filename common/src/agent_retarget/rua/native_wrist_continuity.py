@@ -1,4 +1,5 @@
 """Local native wrist continuity proposals with compiled-geometry rechecks."""
+from agent_retarget.storage_pressure import atomic_npz
 from collections import defaultdict
 from pathlib import Path
 import json
@@ -268,7 +269,7 @@ def propose(prepared, hand, intervals, max_axis_translation_m, evidence, output,
     ref.update(qpos=candidate,qvel=qvel,position_command_targets=commands)
     parent = output/'prepared'
     shutil.copytree(prepared,parent,copy_function=copy_frozen_model_artifact)
-    np.savez_compressed(parent/'reference.npz',**ref)
+    atomic_npz(np.savez_compressed, parent/'reference.npz',**ref)
     protocol = json.loads((parent/'protocol.json').read_text())
     protocol['reference_sha256'] = digest(parent/'reference.npz')
     dump(parent/'protocol.json',protocol)

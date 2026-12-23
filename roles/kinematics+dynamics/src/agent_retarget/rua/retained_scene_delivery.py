@@ -1,11 +1,11 @@
-"""Finish an existing raw Prelude work order through its original scene author and reviewer."""
+"""Recover only a completed scene from the original Prelude owner."""
 import json
 from pathlib import Path
 
 from agent_retarget.common import atomic_text, dump, verified_digest
 from agent_retarget.retarget.stage_source import load
-from .scene_author_handoff import finish_author
-from .scene_completion import SceneCompletionTools
+from .compiled_owner_session import owner_ready
+from .scene_completion import SceneCompletionTools, _verified_scene_delivery
 
 
 def _read(path):
@@ -60,8 +60,17 @@ def resume_delivery(plan_path, stage):
     if not (state['scenes'] or state['registrations'] or state['collision_candidates'] or state.get('appearances')):
         return None
     inputs = sorted(session.parent.glob('round_*/model/input.json'))
-    if _read(session).get('stage') != 'reference.scene_completion' or not inputs:
+    saved = _read(session)
+    if not inputs or not owner_ready(saved):
         return None
+    value = saved['value']
+    if not value.get('scene_handle'):
+        return None
+    from .library_closeout import check
+    specs = _read(session.parent/'TOOLS.json')
+    obligation = next((t for t in specs if t['name'] == 'record_case_retrospective'), None)
+    if obligation and 'confirmed_use' in obligation['arguments']['properties'] and not check(session.parent, value):
+        raise ValueError('Missing recorded owner Library receipt')
 
     handoff = stage / 'INPUT.json'
     parent = _read(handoff)
@@ -119,7 +128,8 @@ def resume_delivery(plan_path, stage):
     work = SceneCompletionTools(request, source, original, current, lambda:inputs[-1],
             prior_model_calls=state['model_calls_by_role']['initial_review'],
             initial_review_source=review, state_restoration=restoration)
-    chosen = finish_author(work, session.parent)
+    chosen = _verified_scene_delivery(work, value['scene_handle'],
+        require_numeric=bool(work.plan.get('reconstruction_audit_required')))
     if not chosen:
         return None
     scene_result = dict(handoff=chosen['handoff'], scene_review=chosen['review'], scene_coverage_passed=True,

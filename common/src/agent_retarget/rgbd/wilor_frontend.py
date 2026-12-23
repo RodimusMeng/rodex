@@ -4,6 +4,7 @@ Uses the official full backbone/refinement and detector. No block dropping,
 truth hand boxes, MANO labels or object motion is read. Output remains an
 estimated reference, separate from fixed evaluation targets and physics.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 from .rgbd_contract import intrinsics_at
 import argparse
@@ -159,7 +160,7 @@ def run(source,weights,data,out,device='cpu',wait_input_s=0,resume=False,*,detec
                 object_estimates=[],object_pose_state='Not estimated; object branch remains separate'))
             processed+=1
             if processed%10==0:progress('running',current_sequence=sequence)
-        np.savez_compressed(target/'MANO_MESHES_CAMERA.npz',
+        atomic_npz(np.savez_compressed, target/'MANO_MESHES_CAMERA.npz',
             vertices_camera_m=np.asarray([v['vertices'] for v in meshes],dtype=np.float32).reshape(-1,778,3),
             frame_index=np.asarray([v['frame'] for v in meshes]),hand_side=np.asarray([v['side'] for v in meshes]),faces=model.mano.faces)
         report=dict(schema_version='dex-estimated-reference-v1',sequence_id=m['sequence_id'],frames=records,camera=m['camera'],

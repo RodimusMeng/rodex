@@ -3,6 +3,7 @@
 Canonical video object targets remain separate: restoring the initialization
 file alone does not prevent projection from overwriting the first qpos row.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import numpy as np
 from agent_retarget.common import digest,dump
@@ -19,7 +20,7 @@ def preserve(folder):
     before=digest(folder/'reference.npz');old0=reference['qpos'][0].copy()
     reference['qpos'][0]=native.qpos;reference['qvel'][0]=native.qvel
     mujoco.mj_differentiatePos(model,reference['qvel'][1],reference['time_s'][1]-reference['time_s'][0],reference['qpos'][0],reference['qpos'][1])
-    np.savez_compressed(folder/'reference.npz',**reference)
+    atomic_npz(np.savez_compressed, folder/'reference.npz',**reference)
     report=dict(schema='dex-given-native-reference-start-v1',native_initial_qpos_preserved_bitwise=np.array_equal(reference['qpos'][0],native.qpos),
         native_initial_qvel_preserved_bitwise=np.array_equal(reference['qvel'][0],native.qvel),
         previous_reference_sha256=before,current_reference_sha256=digest(folder/'reference.npz'),

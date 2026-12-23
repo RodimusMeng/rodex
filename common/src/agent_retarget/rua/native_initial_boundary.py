@@ -4,6 +4,7 @@ The original robot state and velocity are immutable. An explicitly observed
 non-contact prefix may accommodate embodiment mismatch with a C2 boundary
 polynomial. No source hand/object estimate, timestamp or physical model moves.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json,shutil
 import numpy as np
@@ -69,7 +70,7 @@ def propose(preview,end_time_s,output,*,evidence):
     for i in range(1,len(q)):mujoco.mj_differentiatePos(model,velocity[i],clock[i]-clock[i-1],q[i-1],q[i])
     velocity[0]=native.qvel
     r.update(qpos=q,qvel=velocity,position_command_targets=command_targets(model,q,native.ctrl))
-    parent=output/'prepared';shutil.copytree(root,parent);np.savez_compressed(parent/'reference.npz',**r)
+    parent=output/'prepared';shutil.copytree(root,parent);atomic_npz(np.savez_compressed, parent/'reference.npz',**r)
     protocol=json.loads((parent/'protocol.json').read_text());protocol['reference_sha256']=digest(parent/'reference.npz')
     dump(parent/'protocol.json',protocol)
     result=dict(schema='dex-native-initial-boundary-v1',source_native_prepared=str(root),hand='both',

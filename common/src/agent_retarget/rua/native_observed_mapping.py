@@ -5,6 +5,7 @@ human trajectory: sparse, inspected native poses constrain a changing local
 embodiment offset, while the complete source palm motion drives the proposal.
 This is a kinematic proposal, requiring clearance and image revalidation.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import shutil
@@ -89,7 +90,7 @@ def propose(source,preview,anchor_times_s,transition_s,hands,output,*,evidence):
     velocity[0]=r['qvel'][0]
     with np.load(root/'INITIALIZATION.npz',allow_pickle=False) as z:initial=restore_integration_state(model,z['episode_initial_state'])
     r.update(qpos=q,qvel=velocity,position_command_targets=command_targets(model,q,initial.ctrl))
-    parent=out/'prepared';shutil.copytree(root,parent);np.savez_compressed(parent/'reference.npz',**r)
+    parent=out/'prepared';shutil.copytree(root,parent);atomic_npz(np.savez_compressed, parent/'reference.npz',**r)
     protocol=json.loads((parent/'protocol.json').read_text());protocol['reference_sha256']=digest(parent/'reference.npz');dump(parent/'protocol.json',protocol)
     receipt=dict(schema='dex-observed-native-mapping-v1',source_native_prepared=str(root),hand='both' if len(hands)==2 else hands[0],
         input_sha256={str(root/n):digest(root/n) for n in ['reference.npz','model.mjb','INITIALIZATION.npz','BINDINGS.json']},

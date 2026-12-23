@@ -6,10 +6,7 @@ verifies changes. A receipt becomes visible only with its exact current replay.
 from pathlib import Path
 import hashlib
 import json
-import os
 import re
-import shutil
-import tempfile
 
 from agent_retarget.common import digest
 
@@ -65,43 +62,6 @@ def _read_packet(folder, *, verify_payload=True):
             if file.is_symlink() or not file.is_file() or file.stat().st_size != entry['bytes'] or digest(file) != entry['sha256']:
                 raise ValueError(f'Feedback artifact changed: {name}')
     return data
-
-
-def publish(root, *, source_card, model, reference, execution, phase_ids, summary, files):
-    """Publish local evidence atomically. The role independently checks all bindings.
-
-    Only the named artifacts are copied, never the raw input archive or the model.
-    `files` maps workbench handles to already measured immutable local artifacts.
-    """
-    root = Path(root).resolve() / 'supervisor_feedback' / 'packets'
-    sources = {name: Path(path).resolve(strict=True) for name, path in files.items()}
-    body = dict(schema=SCHEMA, source_card_sha256=digest(source_card), model_sha256=digest(model),
-                reference_sha256=digest(reference), execution_sha256=digest(execution), phase_ids=list(phase_ids),
-                summary=summary, files={name: dict(sha256=digest(path), bytes=path.stat().st_size) for name, path in sources.items()})
-    _validate_body(body)
-    receipt_id = _identity(body)
-    receipt = dict(body, receipt_id=receipt_id)
-    root.mkdir(parents=True, exist_ok=True)
-    destination = root / receipt_id
-    if destination.exists():
-        if _read_packet(destination) != receipt:
-            raise ValueError('Existing feedback receipt differs')
-        return receipt
-    with tempfile.TemporaryDirectory(dir=root, prefix='.publish_') as temporary:
-        staged = Path(temporary) / receipt_id
-        staged.mkdir()
-        for name, source in sources.items():
-            target = staged / name
-            shutil.copyfile(source, target)
-            if target.stat().st_size != body['files'][name]['bytes'] or digest(target) != body['files'][name]['sha256']:
-                raise ValueError(f'Supervisor feedback artifact changed during publication: {name}')
-        (staged / 'RECEIPT.json').write_text(json.dumps(receipt, ensure_ascii=False, sort_keys=True, indent=2, allow_nan=False) + '\n')
-        try:
-            os.rename(staged, destination)
-        except OSError:
-            if not destination.is_dir() or _read_packet(destination) != receipt:
-                raise
-    return receipt
 
 
 def matched(root, *, source_card_sha256, model_sha256, reference_sha256, execution_sha256, allowed_phases, scope='current_parent'):

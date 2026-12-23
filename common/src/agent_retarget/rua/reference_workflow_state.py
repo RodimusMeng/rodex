@@ -29,14 +29,14 @@ def snapshot(prepared,scenes,*,model_round_limit):
     for handle,item in prepared.items():
         work=Path(item.get('hand_work') or Path(item['folder'])/'hand_refinement')
         session=work/'session/SESSION.json';state=json.loads(session.read_text()) if session.is_file() else {}
-        request=item.get('upstream_repair')
+        request=item.get('estimate_evidence')
         row=dict(reference_handle=handle,scene_handle=item['scene_handle'],
             motion_sha256=digest(item['adapter'].motion_path),geometry_sha256=digest(item['adapter'].geometry_path),
             hand_status=state.get('status'),hand_model_calls=state.get('model_calls'),
             hand_logical_rounds=len(state.get('rounds',[])),reference_accepted=False)
         if request:
-            row['required_next']='Correct the named estimated-object/scene owner, then repair_upstream_reference on this SAME handle; no hand compensation.'
-            row['upstream_repair']={k:request.get(k) for k in ('owner','object_ids','diagnosis','image_handles','owner_image_handles','required_next')}
+            row['required_next']='Use revise_visual_estimate on this same candidate for an observed estimate error. Preserve hand edits and measured GT.'
+            row['estimate_evidence']={k:request.get(k) for k in ('owner','object_ids','diagnosis','image_handles','owner_image_handles','required_next')}
         elif item.get('construction_carry') or item.get('grounding_pending'):
             row['required_next']='continue_grounded_reference on this SAME handle, retaining its hand state, observed images and original remaining allocation.'
             try:

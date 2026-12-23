@@ -1,4 +1,5 @@
 """Rehearse a bounded, source-backed hand correction on a complete native episode."""
+from agent_retarget.storage_pressure import atomic_npz
 
 from copy import copy
 from pathlib import Path
@@ -255,7 +256,7 @@ def probe_native_contact_repair(request, output):
         terminal_offset = float(np.linalg.norm(np.asarray(measured['terminal_object_world_m']) -
                                               original['terminal_object_world_m']))
         archive = f'candidate_{i:02d}.npz'
-        np.savez(output/archive,time_s=clock,ticks=ticks,control=commands,initial=initial)
+        atomic_npz(np.savez, output/archive,time_s=clock,ticks=ticks,control=commands,initial=initial)
         trials.append(dict(measured, candidate=archive, terminal_object_offset_m=terminal_offset,
                            subsequent_source_window_changes=downstream))
     return dict(schema='native-contact-repair-preflight-v1',model_sha256=diagnostic['model_sha256'],

@@ -1119,7 +1119,7 @@ def retained_responses_prefix(root, stage):
     root = Path(root)
     policy = read(root/'SESSION_POLICY.json')
     marker = root/'RUNTIME_EPOCH.json'
-    first = read(marker)['first_round'] if marker.is_file() else 0
+    first = request_start_from_record(read(marker)) if marker.is_file() else 0
     folder = root/f'round_{first:03d}'/'model'
     text = (folder/'prompt.txt').read_text()
     call = read(folder/'call.json')
@@ -1455,6 +1455,25 @@ def _verified_undispatched_epoch(root, boundary, proposed, policy, sha, accepted
     return previous
 
 
+def first_provider_request(boundary):
+    # The boundary follows committed history. A separately authenticated
+    # paid decision or completed program still belongs to the previous key.
+    saved = boundary.get('empty_tls') or {}
+    carried = [name for name in ('completed_program_result','retained_model_decision','sealed_final_transport')
+               if saved.get(name)]
+    if len(carried)>1:
+        raise ValueError('Ambiguous retained owner round')
+    return boundary['round'] + bool(carried)
+
+
+def request_start_from_record(marker):
+    index = marker['first_round']
+    request = marker.get('first_request_round',index)
+    if type(index) is not int or index<0 or type(request) is not int or request not in (index,index+1):
+        raise ValueError('Invalid provider request boundary')
+    return request
+
+
 def record_epoch(root, boundary, context, tools, policy, sha, *, accepted_images, verify_only, boundary_ref=None):
     proposed = [tool.public() for tool in tools]
     validate_closed_epoch_environment(root,boundary,proposed)
@@ -1463,7 +1482,8 @@ def record_epoch(root, boundary, context, tools, policy, sha, *, accepted_images
     prior_package = read(root/'SESSION_POLICY.json')['package_source_sha256']
     value = dict(status='verified_before_dispatch' if verify_only else 'applied',
                  previous_package_source_sha256=prior_package,
-                 first_round=boundary['round'], previous_model_calls=boundary['model_calls'],
+                 first_round=boundary['round'], first_request_round=first_provider_request(boundary),
+                 previous_model_calls=boundary['model_calls'],
                  original_session_sha256=boundary['session_files']['SESSION.json'],
                  original_policy_sha256=boundary['session_files']['SESSION_POLICY.json'],
                  original_tool_table_sha256=boundary['session_files']['TOOLS.json'],

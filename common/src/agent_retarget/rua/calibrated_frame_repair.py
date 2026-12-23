@@ -4,6 +4,7 @@ This repairs the world-frame authority, not hand/object observations. A visual
 gravity estimate remains diagnostic evidence. Unknown calibration conventions
 must be resolved before calling this operation; there is no default axis.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import copy,hashlib,json,shutil
 import numpy as np
@@ -100,7 +101,7 @@ def reframe(bundle,declaration,output,*,compile_scene=False):
     check['frame_only_revision']=dict(parent_scene_sha256=digest(old_scene),camera_space_geometry_unchanged=True,raw_depth_checks_unchanged=True,old_failure_not_waived=True)
     dump(geometry_path/'DEPTH_CHECK.json',check)
     motion={k:v.copy() for k,v in parent.motion.items()};motion['world_from_source']=new
-    np.savez_compressed(candidate/'MOTION.npz',**motion)
+    atomic_npz(np.savez_compressed, candidate/'MOTION.npz',**motion)
     shutil.copy2(parent.geometry_path,candidate/'GEOMETRY.npz');shutil.copy2(parent.context_path,candidate/'CONTEXT.json')
     record['observed_scene']=str(geometry_path/'SCENE.json');record['observed_scene_sha256']=digest(geometry_path/'SCENE.json')
     # The parent was fully checked above; the unchanged camera-space geometry

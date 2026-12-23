@@ -4,6 +4,7 @@ Independent numerical replay has already been performed by the execution
 provider. This consumer binds that result to the actual archive and preserves
 failure. RGB-D generation-reference agreement is explicitly not a peer score.
 """
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 
@@ -101,7 +102,7 @@ def evaluate(candidate, output):
         result['input_sha256'][str(candidate/'inputs/SOURCE.json')]=digest(candidate/'inputs/SOURCE.json')
         # Raw-source tracking is numerical evidence, not automatically an
         # official task-success verdict or a complete peer benchmark protocol.
-    np.savez_compressed(output/'agreement.npz', source_time_s=clock,
+    atomic_npz(np.savez_compressed, output/'agreement.npz', source_time_s=clock,
         position_error_m=position, rotation_error_rad=rotation, actual_object_poses=poses)
     write(output/'METRICS.json', result)
     return result

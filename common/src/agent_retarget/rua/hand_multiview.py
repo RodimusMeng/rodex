@@ -1,4 +1,5 @@
 """Reusable calibrated RGB hand reconstruction with resumable frame evidence."""
+from agent_retarget.storage_pressure import atomic_npz
 from pathlib import Path
 import json
 import numpy as np
@@ -118,7 +119,7 @@ def reconstruct(source,observations,output):
     for field in OBJECT_FIELDS:
         if field in source.motion and not np.array_equal(motion[field],source.motion[field]):
             raise ValueError('Multiview hand reconstruction altered objects or source clock')
-    np.savez_compressed(output/'MOTION.npz',**motion);np.savez_compressed(output/'GEOMETRY.npz',**geometry)
+    atomic_npz(np.savez_compressed, output/'MOTION.npz',**motion);atomic_npz(np.savez_compressed, output/'GEOMETRY.npz',**geometry)
     report=dict(schema='dex-multiview-estimated-hands-v1',source_id=source.original_source_id,coverage=coverage,
         input_sha256={str(p.resolve()):digest(p) for p in files},
         output_sha256={str((output/n).resolve()):digest(output/n) for n in ('MOTION.npz','GEOMETRY.npz','TRIANGULATED_FRAMES.json')},

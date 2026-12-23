@@ -2,26 +2,26 @@
   "schema": "rodex-release-v1",
   "stages": {
     "dynamics": {
-      "files": 1230,
-      "manifest": "cd60df7873198ce3fe7477482d3deb13a13503a24120db1e3cc406f619201110",
-      "public_view": "310d60461ef2bf99bc3d14356b07b9520806f8b30503b5bebd950649af236e9e",
-      "source_count": 517,
-      "unchanged_bytes": 486
+      "files": 1233,
+      "manifest": "6d5bdbdbe4168e7631e94320c98fbfbfec17549379dc09302edfc78a524daef8",
+      "public_view": "022fd5fef077f220f32eb58b29b0184d95c3dc6055a71798e8230cbdba41542a",
+      "source_count": 520,
+      "unchanged_bytes": 489
     },
     "kinematics": {
-      "files": 1242,
-      "manifest": "10cd1d14749d5bfd89a062b5db65a4f85ef12b449f96027e1a93315973d11f2b",
-      "public_view": "b8f4d9471db59222732c642b7c3b797ea112ca4ccd62255d5226fb82b0f9856e",
-      "source_count": 516,
-      "unchanged_bytes": 488
+      "files": 1245,
+      "manifest": "e7f4aa6620e76d71d7f25c6d9e76f282f943147e826cd1d47e29a61a93c6e67b",
+      "public_view": "0e2998b4c9e16520da1a70a33ec4446e383bd8738d75698e49bb711b10b69574",
+      "source_count": 519,
+      "unchanged_bytes": 491
     },
     "prelude": {
-      "files": 1252,
-      "manifest": "bcf6bb800181be12834328f6830eef420b2055f7b2778f8c0397f892acdc7c5c",
-      "public_view": "117de2cc5996f52805e3eaa33d8279fe7b410ee857f21e42e3ecaa8e0db9329d",
-      "source_count": 531,
-      "unchanged_bytes": 499
+      "files": 1255,
+      "manifest": "8f99315db9e79da643469ce717235115533877ffb66e3e2b5a8028772aea620f",
+      "public_view": "ff4fed540fc89957890a5253ed932805b2efb87d3e300a742503055b0a107c85",
+      "source_count": 534,
+      "unchanged_bytes": 502
     }
   },
-  "tree": "b06966203807bb6cebb31866c79469d6b1548c5aa14d5b0245bd4cf4a8bdb407"
+  "tree": "87b6166f212c988cf141586e0b10319351c3f57099e04f606ff788aedbe07afb"
 }

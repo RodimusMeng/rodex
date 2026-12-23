@@ -152,12 +152,12 @@ def case_skill_tools(root, stage_tools, workbench=None, *, project_methods=False
                           applicability=dict(text,type=['string','null']))
     if kinematic_publication and workbench is not None:
         parameters['publish_after_acceptance']=dict(type='boolean')
-    def write_legacy_skill(name, method, tool_names, source_refs, recheck, previous_version=None):
+    def write_method_without_job(name, method, tool_names, source_refs, recheck, previous_version=None):
         return write_case_skill(name,method,tool_names,source_refs,recheck,previous_version)
 
     tools = [
         Tool('write_case_skill', 'Draft or revise a method for this case and role. It can include Python for a subsequent program. Record the exact tools, prior evidence and how to recheck. This does not run the method or change the workflow.',
-             write_case_skill if workbench is not None else write_legacy_skill,
+             write_case_skill if workbench is not None else write_method_without_job,
              dict(type='object', additionalProperties=False,
                  required=['name','method','tool_names','source_refs','recheck'],
                  properties=parameters), result),
@@ -519,7 +519,8 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
     if scene_progress_extension is not None and stage != 'reference.scene_completion':
         raise ValueError('Productive author progress extends only the current Prelude builder')
     root = Path(output).resolve()
-    scene_owner_continuity = stage=='reference.scene_completion' and scene_inputs is not None
+    compiled_owner = context.get('scene_handle') == 'installed' and any(t.name=='review_completed_scene' for t in tools)
+    scene_owner_continuity = stage=='reference.scene_completion' and (scene_inputs is not None or compiled_owner)
     # The existing round budget is a checkpoint interval for this role too.
     overview_order = stage=='reference.prelude' and bool(context.get('overview_sha256')) and 'source_overview' in context
     continuous = continuous_refinement(stage) or scene_owner_continuity or overview_order
@@ -732,7 +733,7 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
                                  mount_limit=command_spec.get('input_handles',{}).get('maxItems'),
                                  seal_outputs=(archive is None or 'declared_outputs' in command_spec),
                                  reuse_jobs=(scene_owner_continuity if archive is None else 'reuse_job' in command_spec),
-                                 scene_binding=(scene_owner_continuity if archive is None else 'scene_handle' in command_spec),
+                                 scene_binding=(scene_inputs is not None if archive is None else 'scene_handle' in command_spec),
                                  **recorded_limit))
         new_workflows = archive is None or 'run_case_workflow' in saved_tools
         if new_workflows:
@@ -1630,6 +1631,10 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
             if pending_feedback is not None:
                 pending=pending_feedback()
                 program_context['supervisor_feedback']=pending
+            elif stage == 'reference.native_operation':
+                # Retain the shape consumed by existing programs. Archived
+                # evidence stays available alongside the other bound inputs.
+                program_context['supervisor_feedback']=[]
             if no_progress_feedback is not None:program_context['host_progress_feedback']=no_progress_feedback
             if bounded_history:
                 if stage == 'reference.native_operation':
@@ -1649,12 +1654,12 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
                     program_context['stage_recovery']['repeated_tool_failures'] = repeated
                     routes = [name for name in ('reference_checkpoint_inventory', 'diagnose_current_reference',
                               'current_operation_trial', 'read_operation_trial_contacts',
-                              'request_upstream_reference_repair') if name in current_tools]
+                              'note_estimate_correction') if name in current_tools]
                     program_context['stage_recovery']['iteration_guidance'] = dict(
                         next=('Read the exact failure receipts. If the same proposed cause has been tested, '
                               'choose an observation or experiment that distinguishes a different cause. '
-                              'Reuse the current working prefix. Return to the responsible layer when evidence '
-                              'identifies a source, asset, or scene discrepancy.'),
+                              'Keep working control and correct the observed discrepancy within this role. '
+                              'Preserve the measured evidence if the input is inconsistent.'),
                         diagnostic_tools=routes)
                 if bench is not None:
                     jobs = bench.recovery_jobs()
@@ -1942,7 +1947,6 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
             _save_snapshot(root/'SESSION.json',status)
             index+=1
     except Exception as exc:
-        from .source_review_budget import ReviewStop
         if closeout_round and owner_confirm:
             status.update(status='infrastructure_or_transport_error',library_pending=True,error=f'{type(exc).__name__}: {exc}')
             write(root/'CASE_RETROSPECTIVE_STATUS.json',dict(status='awaiting_recovery',
@@ -1950,8 +1954,6 @@ def run(*, stage, context, tools, output_schema, instructions, output, accept,
             raise
         elif closeout_round:
             write(root/'CASE_RETROSPECTIVE_STATUS.json', dict(status='interrupted', reason=f'{type(exc).__name__}: {exc}'))
-        elif stage=='reference.source_review' and isinstance(exc,ReviewStop):
-            status.update(status=exc.status,error=exc.reason)
         else:
             status.update(status='infrastructure_or_transport_error',error=f'{type(exc).__name__}: {exc}')
             raise
